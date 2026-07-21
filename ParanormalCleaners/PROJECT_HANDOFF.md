@@ -2,7 +2,8 @@
 
 > Bu döküman, projeyi bir sonraki AI oturumuna (veya yeni bir ekip üyesine) sıfırdan anlatmak için hazırlandı.
 > Ana mimariyi, iş bölümünü, yapılmış/yapılacak işleri, tasarım vizyonunu ve fikir havuzunu içerir.
-> Son güncelleme: 2026-07-19 (5 omurga sistemi eklendi: güç durumu, gürültü motoru, görev yöneticisi, hasar defteri, ritüel yuvası)
+> Son güncelleme: 2026-07-21 (UE 5.8 geçişi + hançer atış/pickup iyileştirmeleri + repo temizliği/force-push). Bkz. bölüm 5'teki "2026-07-21 oturumu".
+> Önceki: 2026-07-20 (bölüm 7 madde 1-6 kod olarak eklendi) · 2026-07-19 (5 omurga sistemi: güç durumu, gürültü, görev, fatura, ritüel yuvası)
 
 ---
 
@@ -30,10 +31,11 @@
 
 ## 2. Teknik Ortam
 
-- **Unreal Engine 5.7**, `C:\Program Files\Epic Games\UE_5.7`
-- Proje yolu: `C:\Users\salih2\OneDrive\Belgeler\GitHub\ParanormalCleaners\ParanormalCleaners`
+- **Unreal Engine 5.8**, `C:\Program Files\Epic Games\UE_5.8` (2026-07-21'de 5.7'den geçildi). Geçiş: `.Target.cs` dosyalarında `BuildSettingsVersion.V7` + `IncludeOrderVersion.Unreal5_8`, `.uproject` `EngineAssociation="5.8"`. **UE 5.7 ile AÇMAYIN** — modül uyumsuzluğu verir.
+- Proje yolu: `C:\Users\salih2\OneDrive\Belgeler\GitHub\ParanormalCleaners\ParanormalCleaners` (git repo kökü BİR ÜST klasör: `...\ParanormalCleaners\`)
 - **C++ ağırlıklı** mimari; Blueprint içerik (mesh/asset/görsel) ve tasarımcı kancaları için.
-- Derleme: `Build.bat` ile (bkz. bölüm 8). **Editör açıkken tam derleme yapılamaz** — üye/fonksiyon eklendiğinde Live Coding engeller, editörü kapatmak gerekir.
+- Derleme: `Build.bat` ile (bkz. bölüm 11). **Editör açıkken tam derleme yapılamaz** — üye/fonksiyon eklendiğinde Live Coding engeller, editörü kapatmak gerekir. Editörü kapalıyken derleyip açınca "modules built with a different engine version" sorarsa → **Yes** (dışarıdan derlendiği için çıkar, zararsız).
+- **Git + LFS:** `.uasset`/`.umap` → Git LFS (`.gitattributes`). Generated klasörler (`Binaries/Intermediate/Saved/DerivedDataCache`) artık `.gitignore`'da (2026-07-21). Ekip **`git clone`** ile alır (LFS kurulu olmalı: `git lfs install`), pull DEĞİL — geçmiş force-push ile temizlendi.
 - **Her şey server-authoritative** yazılıyor: otorite sunucuda, client input'u Server RPC ile devreder, durum replike edilir.
 
 ---
@@ -44,12 +46,14 @@
 - **`AParanormalCharacter`** (: ACharacter) — Gerçek FPS kamera (SpringArm YOK, kamera göz hizasında Z=64, pawn control rotation). Etkileşim: pickup/throw/use/melee/drop (hepsi Server RPC). Sprint (400/680, replike), crouch (UE yerleşik). 7 Enhanced Input aksiyonu C++'ta bağlı. Fırlatma/melee yönü `GetBaseAimRotation`'dan (multiplayer nişan düzeltmesi). Sunucu tarafı pickup menzil kontrolü. Can → `UHealthComponent`. Ölüm → `HandleDeath` (ragdoll + eşya düşür + GameMode/GameState'e haber + 5sn respawn).
   - **YENİ — `ServerInteract` RPC:** TryPickup'ın line trace'i eşya bulamaz ama `IInteractable` uygulayan bir hedef bulursa (ritüel yuvası, ileride kapı/kol) etkileşim ortak sözleşme üzerinden sunucuya devredilir (client'ta `CanInteract` ön elemesi, sunucuda menzil + `CanInteract` tekrar doğrulanır → `Execute_OnInteract`). Eşya pickup akışı değişmedi.
   - **YENİ — Gürültü kancaları:** sprint ayak sesi (Tick, sunucu, `SprintNoiseLoudness`/`SprintNoiseInterval`), drop sesi (`DropNoiseLoudness` 0.3 — sessiz alternatif). **Dost ateşi tespiti:** `HandleDamagedForLedger` (OnDamaged'a bağlı, sunucu) vuran başka bir PlayerController ise `NotifyFriendlyFire` çağırır.
+  - **YENİ — Forgiving pickup (2026-07-21):** `TryPickup` artık ince çizgi yerine `PickupTraceRadius` (vars. 18cm) yarıçaplı küre süpürmesi yapar — küçük eşyalara (hançer) tam nişan almak gerekmez, yakınına bakmak yeter. `PickupTraceRadius=0` eski ince çizgiye döner.
 
 ### Eşyalar
 - **`IInteractable`** (interface) — `OnInteract` / `CanInteract` / `GetInteractionPrompt` kontratı. Şu an eşyalar, ileride kapı/kol/ritüel objeleri kullanacak.
 - **`AInteractableItem`** (: AActor, IInteractable) — temel eşya; pickup/drop/use, replike `bIsPickedUp`.
 - **`AUsableItem`** (: AInteractableItem) — aç/kapa eşyalar (el feneri/radyo), `bIsActive`.
 - **`UThrowableComponent`** — fırlatma davranışı (impuls, spin/tumble, bölgesel bıçak hasarı, saplanma, Niagara iz). Herhangi bir eşyaya eklenir. Fırlatanın controller'ını EventInstigator olarak geçer (ödül zinciri için).
+  - **YENİ — `bAlignToThrowDirection` (2026-07-21):** Açıkken atış anında eşyanın `BladeAxis`'i (uzunluk ekseni) fırlatma yönüne çevrilir — uç, atılan yere bakar. Fizik gövdesi `ETeleportType::TeleportPhysics` ile döndürülür (dönüşten sahte hız türetmez; eskiden kaldırılan "itki patlaması" bug'ının kök çözümü). **DİKKAT — kritik ayar:** `BladeAxis` mesh'in gerçek uzun eksenine ayarlanmalı (hançerde **Z**); yanlışsa uç yana bakar. Bölgesel hasar (`bUseDirectionalDamage`/`HandleZoneLength`) da bu eksene göre ölçer. `bDebugDrawHits` açıkken çarpma noktalarını yeşil(uç)/kırmızı(kabza) çizer.
 - **`UMeleeComponent`** — yakın dövüş vuruşu (sphere trace, cooldown, hasar). Herhangi bir eşyaya eklenir. Vuranın controller'ını EventInstigator olarak geçer.
 - **MİMARİ KURAL:** Yeni eşyalar `UThrowableComponent` (component tabanlı) kullanır, `AThrowableItem` kalıtımı DEĞİL. Eski `AThrowableItem` C++ sınıfı zaten silindi; bıçak (MyThrowableItem BP) component tabanına taşındı.
 
@@ -63,7 +67,7 @@
 - **`UParanormalNoiseEmitter`** (: UBlueprintFunctionLibrary) — Küresel gürültü kapısı: `EmitNoise(WorldContext, Source, Location, Loudness, NoiseInstigator, MaxRange=0)`. Yalnızca sunucuda işler (client çağrısı sessizce yok sayılır), `UAISense_Hearing::ReportNoiseEvent`'e rapor eder. Loudness = dinleyicinin HearingRange ÇARPANI (1.0 normal, 5.0 "tüm ev duydu"). Mevcut kancalar: **sprint ayak sesi** (Character Tick, sunucu, 0.7sn aralık, hız eşiği var), **drop** (0.3 — bilinçli sessiz: fırlatmanın sessiz alternatifi), **fırlatma çarpması** (Throwable, 1.5, yuvarlanma spam'ine 0.5sn cooldown), **prop kırılması** (2.0), **ritüel kabul** (5.0).
 
 ### Ortak Can Sistemi
-- **`UHealthComponent`** — Can/hasar/ölümün TEK kaynağı. Character, Creature, DestructibleProp üçü de kullanır. Sunucuda `OnTakeAnyDamage`'e bağlanır. Delegate'ler: `OnHealthChanged` (tüm makineler, UI), `OnDamaged` (sunucu, oynanış/AI aggro), `OnDeath` (tüm makineler, ölüm politikası). Health + bIsDead replike. `Heal()` metodu var.
+- **`UHealthComponent`** — Can/hasar/ölümün TEK kaynağı. Character, Creature, DestructibleProp üçü de kullanır. Sunucuda `OnTakeAnyDamage`'e bağlanır. Delegate'ler: `OnHealthChanged` (tüm makineler, UI), `OnDamaged` (sunucu, oynanış/AI aggro), `OnDeath` (tüm makineler, ölüm politikası). Health + bIsDead replike. `Heal()` metodu var. **YENİ (2026-07-21): `Kill(Instigator)`** — hasar akışını ATLAYIP canı sıfırlar ve `OnDeath`'i tetikler (yaratığın `ForceBanish`'inin temeli: Empowered dokunulmazlığını atlayan scripted def).
 
 ### Yaratık (Faz 1-B + Güç Durumu Sözleşmesi)
 - **`AParanormalCreature`** (: ACharacter) — Gövde: can (component), `PerformAttack` (hasar/menzil/cooldown), `SetChasing` (hız profili: wander 200 / chase 520), def olma ödülü (def edene coin+skor), ölümde ragdoll. BP kancaları: `OnCreatureHealthChanged` / `OnBanished` / `OnAttackPerformed`. `IsBanished()` = HealthComp ölü mü.
@@ -108,6 +112,8 @@
 | **Ana menü + ayarlar** | 💬 Konuşuldu, ASKIDA (solo Play + 4 ayar kategorisi geçici, yaklaşım kararsız) |
 | **Faz 1-A** (görev sistemi) | 🟨 OMURGA TAMAM + test edildi. Çıkış bölgesi (AExtractionZone) ve InProgress/Completed tetikleyicileri artık KOD OLARAK VAR (aşağıdaki 2026-07-20 eklemesi) — editörde yerleştirilip test edilmeyi bekliyor |
 | **Ana mimari eklemeleri** (bölüm 7 madde 1-6) | 🟨 **KOD TAMAM + derlendi (2026-07-20)**, editörde kurulum + test bekliyor: ExtractionZone, hedef zinciri, stun, ForceBanish, RitualBindZone, algı UPROPERTY'leri |
+| **UE 5.8 geçişi** | ✅ TAMAM (2026-07-21): 5.8'de derleniyor, açılıyor, remote temizlendi |
+| **Hançer atış + pickup iyileştirme** | ✅ KOD + EDİTÖR TEST EDİLDİ (2026-07-21): uç öne hizalama, saplanma, forgiving pickup çalışıyor. HandleZoneLength ince ayarı oyuncuya kaldı |
 
 ### Editörde kullanıcının yaptıkları (tamam)
 - FPS kamera; MyParanormalCharacter → SKM_Manny_Simple + ABP_Unarmed
@@ -129,6 +135,27 @@
 - **Fatura UI'ı (WBP):** OnFinalBillReady şu an Print String — gerçek fatura ekranı widget'ı yapılacak
 - **Görev listesi UI'ı (WBP):** MissionManager->OnObjectiveUpdated'a bağlı "Yak: 2/3" göstergesi
 - Ritüel kabul/red VFX-ses (`OnRitualItemAccepted`/`OnRitualItemRejected`) ve yaratık durum görselleri (`OnCreatureStateVisuals`, `OnDamageIgnored` çınlaması) — şimdilik boş, kozmetik
+
+### 2026-07-21 oturumunda yapılanlar (bu oturum)
+**Kod (hepsi derlendi, UE 5.8):**
+- **UE 5.7 → 5.8 geçişi:** `.Target.cs`'lerde `BuildSettingsVersion.V7` + `IncludeOrderVersion.Unreal5_8`. Build.bat 5.8 yolundan çalışıyor.
+- **`UHealthComponent::Kill`** eklendi (ForceBanish temeli).
+- **Hançer atışı:** `UThrowableComponent::bAlignToThrowDirection` — uç öne hizalama (TeleportPhysics ile; eski itki-patlaması bug'ı çözüldü). Eskiden kaldırılan hizalama artık DOĞRU şekilde geri geldi.
+- **Forgiving pickup:** `AParanormalCharacter::PickupTraceRadius` — küre süpürmesiyle küçük eşyaya nişan alma kolaylaştı.
+- Geçici teşhis debug ekran-yazıları eklenip **sonra tamamen kaldırıldı** (orijinal `bDebugDrawHits`→`DrawDebugPoint` yerinde).
+
+**Editörde yapılan + öğrenilen (kullanıcı, test edildi ✅):**
+- **BP_ExtractionZone** oluşturuldu (`AExtractionZone`'dan). Yerleştirme/çıkış akışı testi hâlâ sürüyor.
+- **Hançer BP kritik ayarları:** `BladeAxis = Z` (mesh'in gerçek uzun ekseni; başta X'te kalmıştı, uç yana bakıyordu — teşhisle Z bulundu), `bStickOnHit=açık`, `bSpinWhileThrown=kapalı`, `bUseDirectionalDamage=açık`, `ThrowSpeed≈3000`.
+- **`HoldSocket` şart:** Karakterin `SKM_Manny_Simple` iskeletinde `hand_r`'a **`HoldSocket`** adında soket eklendi — YOKSA eşya mesh orijinine (ayak/yer) takılır ve atınca yere saplanır. (Kod bu ismi arıyor, harf duyarlı.)
+- ⚠ **`AMyExtractionZone`** diye boş/gereksiz bir C++ alt sınıfı var (yanlışlıkla oluşturulmuş, repoda commit'li). BP için gerekmez; silinebilir.
+
+**Repo (git):**
+- `.gitignore` alt-klasör pattern'leriyle düzeltildi; `Binaries/Intermediate/Saved/DerivedDataCache` takipten çıkarıldı.
+- Geçmiş tek temiz commit'e indirilip **force-push** edildi (`saaaalih/ParanormalCleaners`, main). Remote ~387 gerekli dosya, LFS asset'leri dahil.
+- Bundan sonra sıradan akış: `git add -A && git commit -m "..." && git push` (generated dosyalar artık otomatik hariç).
+
+**Sıradaki mantıklı adım:** BP_ExtractionZone'u sahnede kurup çıkış akışını (Extraction→Completed) test etmek + BP_RitualBindZone oluşturmak (bkz. bölüm 7 madde 1 ve 5, editör kurulumu bekliyor).
 
 ---
 
@@ -230,7 +257,7 @@ Sistemlerle sinerjik olanlar:
 - **`IInteractable` tam kullanımı** — KISMEN ÇÖZÜLDÜ (2026-07-19): eşya-dışı hedefler (ritüel yuvası, gelecek kapı/kol) artık `ServerInteract` ile interface üzerinden çalışıyor. Kalan: eşya pickup akışı hâlâ AInteractableItem cast'i kullanıyor (bilinçli — çalışıyor, dokunulmadı)
 - **Tuş değiştirme (keybinding remap)** — Enhanced Input remap sistemi
 - **StateTree** (yaratık davranışları çeşitlenince C++ FSM'den geçiş)
-- **.gitignore** — repo şu an Intermediate/Binaries/Saved/DerivedDataCache klasörlerini takip ediyor; temizlenmeli
+- ~~**.gitignore**~~ ✅ ÇÖZÜLDÜ (2026-07-21): pattern'ler alt-klasör projesine göre düzeltildi, generated klasörler takipten çıkarıldı, geçmiş tek temiz commit'e indirilip force-push edildi. Remote artık ~387 gerekli dosya.
 
 ---
 
@@ -246,5 +273,5 @@ Sistemlerle sinerjik olanlar:
 
 ### Build komutu
 ```
-& "C:\Program Files\Epic Games\UE_5.7\Engine\Build\BatchFiles\Build.bat" ParanormalCleanersEditor Win64 Development -Project="C:\Users\salih2\OneDrive\Belgeler\GitHub\ParanormalCleaners\ParanormalCleaners\ParanormalCleaners.uproject" -WaitMutex
+& "C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" ParanormalCleanersEditor Win64 Development -Project="C:\Users\salih2\OneDrive\Belgeler\GitHub\ParanormalCleaners\ParanormalCleaners\ParanormalCleaners.uproject" -WaitMutex
 ```
