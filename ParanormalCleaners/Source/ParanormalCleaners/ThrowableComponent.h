@@ -43,6 +43,32 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable")
 	float ThrowDamage;
 
+	// --- Temas Hasarı (Contact Damage) ---
+	// Sorun: OnComponentHit HER fiziksel temasta tetiklenir — yerde duran bir eşyanın ÜSTÜNDEN
+	// geçmek/ona sürtmek bile "çarpma" sayılır. Bıçak dışındaki eşyalarda (şişe, tava) yerde
+	// dururken sana dokunması hasar vermemeli; yalnızca FIRLATILDIĞINDA hasar vermeli.
+	//
+	// Ayrım hıza göre yapılır: çarpma anında eşyanın hızı ThrownImpactSpeed'i aşıyorsa "fırlatma
+	// çarpması" (tam ThrowDamage / bölgesel kurallar), aşmıyorsa "temas/dokunma" (idle) sayılır.
+	// Idle temaste:
+	//   - bDealContactDamage KAPALI (varsayılan): hiç hasar yok (şişe/tava — sadece atınca vurur)
+	//   - bDealContactDamage AÇIK (bıçak): ContactDamage kadar AZALTILMIŞ hasar. Elden atmadan
+	//     sadece bıçağın tehlikeli (blade) yerine değmek de acıtır ama fırlatma kadar değil.
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable|Contact Damage")
+	bool bDealContactDamage;
+
+	// Idle temaste (fırlatma değil, sadece dokunma) verilecek azaltılmış hasar. bUseDirectionalDamage
+	// açıksa yalnızca blade (tehlikeli) bölgeye değince uygulanır — kabzaya dokunmak acıtmaz.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable|Contact Damage", meta = (EditCondition = "bDealContactDamage"))
+	float ContactDamage;
+
+	// Çarpma anındaki eşya hızı (cm/s) bunu aşarsa "fırlatma çarpması" (tam hasar), altındaysa
+	// "temas/dokunma" sayılır. Fırlatma hızı (ThrowSpeed) bunun çok üstündedir; yürürken eşyaya
+	// dokunmak/üstünden geçmek (eşya ~duruyorken) bunun altında kalır. Ayrımı buradan ayarla.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable|Contact Damage")
+	float ThrownImpactSpeed;
+
 	// --- Kontrollü Dönüş (Spin) ---
 	// Açıldığında, fırlatma anında TEK SEFERLİK açısal hız verilir (SetPhysicsAngularVelocityInDegrees);
 	// rotasyonun geri kalanını fizik çözücü translation'la birlikte kendi normal entegrasyon
@@ -90,6 +116,23 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable|Stick")
 	bool bStickOnHit;
+
+	// --- Kırılma (Break On Impact) ---
+	// Açıldığında, eşya yeterince hızlı (BreakImpactSpeed üstünde) bir çarpma yaşarsa PARÇALANIR:
+	// mesh gizlenir, collision kapanır ve OnBreak BP kancası (kıymık/cam sesi/Niagara) TÜM
+	// makinelerde tetiklenir; ardından actor sunucuda yok edilir. Şişe/vazo gibi "atınca kırılan"
+	// eşyalar için. Kırılma hasardan BAĞIMSIZDIR — çarpma hasarı yine normal kurallarla uygulanır.
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable|Break")
+	bool bBreakOnImpact;
+
+	// Çarpma anındaki eşya hızı (cm/s) bunu aşarsa eşya kırılır. Yavaş düşürme/dokunma kırmaz.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Throwable|Break", meta = (EditCondition = "bBreakOnImpact"))
+	float BreakImpactSpeed;
+
+	// Kırılma anı: kıymık/cam sesi/Niagara için tasarımcı kancası. Multicast ile tüm makinelerde çalışır.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Throwable|Break")
+	void OnBreak(const FVector& Location);
 
 	// --- İz Efekti (Trail) ---
 	// Açıldığında fırlatma anında TrailEffect'ten bir Niagara instance'ı spawn edilip bıçağa
@@ -142,6 +185,16 @@ protected:
 
 	// Çarpma noktası owner'ın lokal uzayında BladeAxis boyunca HandleZoneLength'i aşıyor mu (yani ağız/uç mü)?
 	bool IsBladeHit(const FHitResult& Hit) const;
+
+	// Kırılmayı tüm makinelerde oynatır (OnBreak + mesh gizle/collision kapat). Sunucudan çağrılır.
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastBreak(FVector Location);
+
+	// Eşyayı kır: multicast + sunucuda gecikmeli yok etme. Çift tetiklenmeyi bHasBroken engeller.
+	void BreakItem(const FVector& Location);
+
+	// Zaten kırıldıysa tekrar kırma (birden çok çarpma event'i gelebilir)
+	bool bHasBroken;
 
 	// BladeAxis (X/Y/Z) seçimini owner'ın lokal uzayında karşılık gelen birim vektöre çevirir
 	FVector GetLocalBladeAxisVector() const;

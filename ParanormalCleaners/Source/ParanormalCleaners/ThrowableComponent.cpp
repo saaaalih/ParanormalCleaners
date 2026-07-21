@@ -18,11 +18,21 @@ UThrowableComponent::UThrowableComponent()
 	// per-frame çalışması gerekmiyor.
 	PrimaryComponentTick.bCanEverTick = false;
 
+	// Kırılmayı client'lara yaymak için MulticastBreak RPC'si kullanılır; component replike olmalı
+	// (owner AInteractableItem zaten bReplicates=true).
+	SetIsReplicatedByDefault(true);
+
 	ThrowSpeed = 1200.f;
 	ThrowDamage = 25.f;
 
 	// Varsayılan: fırlatılan eşyanın ucu atış yönüne baksın (bıçak/mızrak beklenen davranış)
 	bAlignToThrowDirection = true;
+
+	// Varsayılan: eşya yalnızca fırlatıldığında hasar verir (şişe/tava davranışı). Bıçak gibi
+	// "dokunması da acıtan" eşyalarda bDealContactDamage BP'den açılır.
+	bDealContactDamage = false;
+	ContactDamage = 10.f;
+	ThrownImpactSpeed = 300.f;
 
 	bSpinWhileThrown = false;
 	SpinSpeedDegrees = 720.f;
@@ -34,6 +44,10 @@ UThrowableComponent::UThrowableComponent()
 	bDebugDrawHits = false;
 
 	bStickOnHit = false;
+
+	bBreakOnImpact = false;
+	BreakImpactSpeed = 250.f;
+	bHasBroken = false;
 
 	bSpawnTrailOnThrow = false;
 	TrailEffect = nullptr;
@@ -189,6 +203,13 @@ void UThrowableComponent::OnOwnerHit(UPrimitiveComponent* HitComponent, AActor* 
 
 	const bool bIsBladeHit = !bUseDirectionalDamage || IsBladeHit(Hit);
 
+	// Fırlatma çarpması mı, yoksa yavaş temas/dokunma mı? Çarpma anındaki eşya hızına bakılır:
+	// hızlı gelen eşya fırlatılmıştır (tam hasar), yerde duran/yavaş eşyaya dokunmak temastır.
+	// Bu ayrım, "eşyanın üstünden geçince hasar alma" sorununu çözer.
+	const UPrimitiveComponent* Prim = GetOwnerPrimitive();
+	const float HitSpeed = Prim ? Prim->GetPhysicsLinearVelocity().Size() : 0.f;
+	const bool bIsThrownImpact = HitSpeed >= ThrownImpactSpeed;
+
 #if ENABLE_DRAW_DEBUG
 	if (bDebugDrawHits)
 	{
@@ -196,13 +217,30 @@ void UThrowableComponent::OnOwnerHit(UPrimitiveComponent* HitComponent, AActor* 
 	}
 #endif
 
-	if (bIsBladeHit)
+	// Uygulanacak hasarı belirle
+	float DamageToApply = 0.f;
+	if (bIsThrownImpact)
 	{
-		UGameplayStatics::ApplyPointDamage(OtherActor, ThrowDamage, NormalImpulse.GetSafeNormal(), Hit, ThrowerController.Get(), Owner, UDamageType::StaticClass());
+		// Fırlatma çarpması: mevcut bölgesel kurallar geçerli (blade = tam ThrowDamage, kabza = HandleHitDamage)
+		DamageToApply = bIsBladeHit ? ThrowDamage : HandleHitDamage;
 	}
-	else if (HandleHitDamage > 0.f)
+	else if (bDealContactDamage && bIsBladeHit)
 	{
-		UGameplayStatics::ApplyPointDamage(OtherActor, HandleHitDamage, NormalImpulse.GetSafeNormal(), Hit, ThrowerController.Get(), Owner, UDamageType::StaticClass());
+		// Yavaş temas: yalnızca bu eşya "temas hasarı" veriyorsa VE tehlikeli (blade) bölgeye
+		// değdiyse. Kabzaya/gövdeye dokunmak (şişe vb.) hasar vermez.
+		DamageToApply = ContactDamage;
+	}
+
+	if (DamageToApply > 0.f)
+	{
+		UGameplayStatics::ApplyPointDamage(OtherActor, DamageToApply, NormalImpulse.GetSafeNormal(), Hit, ThrowerController.Get(), Owner, UDamageType::StaticClass());
+	}
+
+	// Kırılma: yeterince sert çarptıysa parçalan (hasardan bağımsız). Kırıldıysa saplanma vb. atlanır.
+	if (bBreakOnImpact && !bHasBroken && HitSpeed >= BreakImpactSpeed)
+	{
+		BreakItem(Hit.ImpactPoint);
+		return;
 	}
 
 	if (bStickOnHit && HitComponent)
@@ -225,6 +263,36 @@ void UThrowableComponent::OnOwnerHit(UPrimitiveComponent* HitComponent, AActor* 
 			ActiveTrailComponent->Deactivate();
 			ActiveTrailComponent = nullptr;
 		}
+	}
+}
+
+void UThrowableComponent::BreakItem(const FVector& Location)
+{
+	AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority() || bHasBroken) return;
+
+	bHasBroken = true;
+
+	// Kırılmayı tüm makinelerde oynat (mesh gizle + OnBreak), sonra sunucuda kısa gecikmeyle yok et.
+	// Gecikme, güvenilir multicast'in actor kanalı kapanmadan client'lara ulaşmasına zaman tanır.
+	MulticastBreak(Location);
+	Owner->SetLifeSpan(0.2f);
+}
+
+void UThrowableComponent::MulticastBreak_Implementation(FVector Location)
+{
+	// Tasarımcı kancası: kıymık/cam sesi/Niagara (her makinede)
+	OnBreak(Location);
+
+	// Uçuştaki iz varsa (sunucuda spawn olmuştu) durdur
+	StopTrail();
+
+	// Kırık eşya görünmez olsun + fizik/çarpışma dursun (her makinede)
+	if (UPrimitiveComponent* Prim = GetOwnerPrimitive())
+	{
+		Prim->SetSimulatePhysics(false);
+		Prim->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Prim->SetVisibility(false, true);
 	}
 }
 

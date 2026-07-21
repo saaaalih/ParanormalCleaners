@@ -42,8 +42,18 @@ bool UMeleeComponent::Swing(AActor* Wielder, FVector TraceStart, FVector TraceDi
 		QueryParams.AddIgnoredActor(Wielder);
 	}
 
+	// Tek bir kanal (eski ECC_Pawn) yalnızca yaratık/oyunculara vururdu; yıkılabilir prop, kapı,
+	// yerde duran fiziksel eşyalar ıskalanıyordu. Object-type sorgusuyla hepsine vurulur:
+	//   Pawn        → yaratık + oyuncular (friendly-fire komedisi)
+	//   WorldDynamic → yıkılabilir prop, kapı vb.
+	//   PhysicsBody  → yerde duran fiziksel eşyalar
+	FCollisionObjectQueryParams ObjParams;
+	ObjParams.AddObjectTypesToQuery(ECC_Pawn);
+	ObjParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+	ObjParams.AddObjectTypesToQuery(ECC_PhysicsBody);
+
 	FHitResult Hit;
-	const bool bHit = GetWorld()->SweepSingleByChannel(Hit, TraceStart, TraceEnd, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(30.f), QueryParams);
+	const bool bHit = GetWorld()->SweepSingleByObjectType(Hit, TraceStart, TraceEnd, FQuat::Identity, ObjParams, FCollisionShape::MakeSphere(30.f), QueryParams);
 
 	if (bHit && Hit.GetActor())
 	{
