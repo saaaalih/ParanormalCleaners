@@ -2,8 +2,8 @@
 
 > Bu döküman, projeyi bir sonraki AI oturumuna (veya yeni bir ekip üyesine) sıfırdan anlatmak için hazırlandı.
 > Ana mimariyi, iş bölümünü, yapılmış/yapılacak işleri, tasarım vizyonunu ve fikir havuzunu içerir.
-> Son güncelleme: 2026-07-21 (UE 5.8 geçişi + hançer atış/pickup iyileştirmeleri + repo temizliği/force-push). Bkz. bölüm 5'teki "2026-07-21 oturumu".
-> Önceki: 2026-07-20 (bölüm 7 madde 1-6 kod olarak eklendi) · 2026-07-19 (5 omurga sistemi: güç durumu, gürültü, görev, fatura, ritüel yuvası)
+> Son güncelleme: 2026-07-22 (throwable temas hasarı + kırılma, melee trace genişletme, throwable+melee aynı item). Bkz. bölüm 5'teki "2026-07-22 oturumu".
+> Önceki: 2026-07-21 (UE 5.8 geçişi + hançer atış/pickup iyileştirmeleri + repo temizliği/force-push) · 2026-07-20 (bölüm 7 madde 1-6 kod olarak eklendi) · 2026-07-19 (5 omurga sistemi: güç durumu, gürültü, görev, fatura, ritüel yuvası)
 
 ---
 
@@ -54,8 +54,11 @@
 - **`AUsableItem`** (: AInteractableItem) — aç/kapa eşyalar (el feneri/radyo), `bIsActive`.
 - **`UThrowableComponent`** — fırlatma davranışı (impuls, spin/tumble, bölgesel bıçak hasarı, saplanma, Niagara iz). Herhangi bir eşyaya eklenir. Fırlatanın controller'ını EventInstigator olarak geçer (ödül zinciri için).
   - **YENİ — `bAlignToThrowDirection` (2026-07-21):** Açıkken atış anında eşyanın `BladeAxis`'i (uzunluk ekseni) fırlatma yönüne çevrilir — uç, atılan yere bakar. Fizik gövdesi `ETeleportType::TeleportPhysics` ile döndürülür (dönüşten sahte hız türetmez; eskiden kaldırılan "itki patlaması" bug'ının kök çözümü). **DİKKAT — kritik ayar:** `BladeAxis` mesh'in gerçek uzun eksenine ayarlanmalı (hançerde **Z**); yanlışsa uç yana bakar. Bölgesel hasar (`bUseDirectionalDamage`/`HandleZoneLength`) da bu eksene göre ölçer. `bDebugDrawHits` açıkken çarpma noktalarını yeşil(uç)/kırmızı(kabza) çizer.
-- **`UMeleeComponent`** — yakın dövüş vuruşu (sphere trace, cooldown, hasar). Herhangi bir eşyaya eklenir. Vuranın controller'ını EventInstigator olarak geçer.
+  - **YENİ — Temas Hasarı ekseni (2026-07-22):** Sorun: `OnComponentHit` HER fiziksel temasta tetikleniyordu, yerde duran şişenin üstünden geçmek bile `ThrowDamage` uyguluyordu. Çözüm — **hıza göre ayrım**: çarpma anındaki fizik hızı `ThrownImpactSpeed`'i (vars. 300 cm/s) aşarsa "fırlatma çarpması" (tam bölgesel hasar), aşmıyorsa "temas/dokunma" sayılır. Temaste: `bDealContactDamage` KAPALI (vars.) → hiç hasar (şişe/tava, sadece atınca vurur); AÇIK → `ContactDamage` kadar AZALTILMIŞ hasar, üstelik `bUseDirectionalDamage` açıksa yalnızca blade (tehlikeli) bölgeye değince (bıçak: dokununca da acıtır ama fırlatma kadar değil).
+  - **YENİ — Kırılma (Break On Impact, 2026-07-22):** `bBreakOnImpact` açıkken eşya `BreakImpactSpeed`'i (vars. 250 cm/s) aşan bir çarpmada PARÇALANIR: `MulticastBreak` ile tüm makinelerde mesh gizlenir + collision kapanır + `OnBreak(Location)` BP kancası (kıymık/cam sesi/Niagara) tetiklenir, ardından sunucu 0.2sn sonra actor'u yok eder (güvenilir multicast'in flush olmasına zaman tanır). Çift kırılma `bHasBroken` ile engellenir. Kırılma HASARDAN BAĞIMSIZ — çarpma hasarı yine normal uygulanır, ayrıca kırılır. Bunun için component `SetIsReplicatedByDefault(true)` yapıldı (owner AInteractableItem zaten replike). Şişe/vazo için.
+- **`UMeleeComponent`** — yakın dövüş vuruşu (sphere trace, cooldown, hasar). Herhangi bir eşyaya eklenir. Vuranın controller'ını EventInstigator olarak geçer. **YENİ (2026-07-22):** `Swing` artık tek kanal (eski `ECC_Pawn`) yerine object-type sorgusu kullanır (`Pawn + WorldDynamic + PhysicsBody`) — eskiden sadece yaratık/oyuncuya vurabiliyordu, artık yıkılabilir prop/kapı/yerdeki fiziksel eşyalara da vurur.
 - **MİMARİ KURAL:** Yeni eşyalar `UThrowableComponent` (component tabanlı) kullanır, `AThrowableItem` kalıtımı DEĞİL. Eski `AThrowableItem` C++ sınıfı zaten silindi; bıçak (MyThrowableItem BP) component tabanına taşındı.
+- **KOMBİNASYON (önemli — sık karışıyor):** "Fırlatılabilir" ve "savrulabilir" PARENT SINIF değil, COMPONENT'tir. Tüm eşyaların parent'ı `AInteractableItem`'dır; davranış BP'nin Components panelinden **eklenerek** kazanılır. Aynı BP'ye `ThrowableComponent` + `MeleeComponent` birlikte eklenirse eşya **hem fırlatılır hem savrulur** (bıçak/sopa/kürek). Karakter dispatch'i `FindComponentByClass` ile tipi bilmeden çalışır; Throw ve Melee ayrı input aksiyonları olduğu için çakışma yok. Sadece throwable (taş), sadece melee (sopa) veya ikisi (bıçak) — istediğin kombinasyon.
 
 ### Çevre
 - **`ADestructibleProp`** (: AActor, IInteractable) — yıkılabilir çevre objesi; `UHealthComponent` ile can, `OnDestroyedProp` sunucuda yok eder, `OnHealthChanged` BP kancası. Kırılınca (sunucuda, Destroy'dan önce): `PropDisplayName` + `PenaltyCost` (vars. 50) fatura kanalına (`NotifyPropDestroyed`) gider + `DestructionNoiseLoudness` (vars. 2.0) şiddetinde gürültü yayar — "panikleyip kırma"nın çifte cezası (coin gider + yaratık gelir).
@@ -114,6 +117,7 @@
 | **Ana mimari eklemeleri** (bölüm 7 madde 1-6) | 🟨 **KOD TAMAM + derlendi (2026-07-20)**, editörde kurulum + test bekliyor: ExtractionZone, hedef zinciri, stun, ForceBanish, RitualBindZone, algı UPROPERTY'leri |
 | **UE 5.8 geçişi** | ✅ TAMAM (2026-07-21): 5.8'de derleniyor, açılıyor, remote temizlendi |
 | **Hançer atış + pickup iyileştirme** | ✅ KOD + EDİTÖR TEST EDİLDİ (2026-07-21): uç öne hizalama, saplanma, forgiving pickup çalışıyor. HandleZoneLength ince ayarı oyuncuya kaldı |
+| **Throwable temas hasarı + kırılma, melee trace** | 🟨 **KOD TAMAM + derlendi (2026-07-22)**, editör kurulumu bekliyor: şişe BP (contact kapalı + break aç), bıçak BP (contact aç + MeleeComponent ekle), melee item'lara MeleeComponent |
 
 ### Editörde kullanıcının yaptıkları (tamam)
 - FPS kamera; MyParanormalCharacter → SKM_Manny_Simple + ABP_Unarmed
@@ -156,6 +160,20 @@
 - Bundan sonra sıradan akış: `git add -A && git commit -m "..." && git push` (generated dosyalar artık otomatik hariç).
 
 **Sıradaki mantıklı adım:** BP_ExtractionZone'u sahnede kurup çıkış akışını (Extraction→Completed) test etmek + BP_RitualBindZone oluşturmak (bkz. bölüm 7 madde 1 ve 5, editör kurulumu bekliyor).
+
+### 2026-07-22 oturumunda yapılanlar (bu oturum)
+**Kod (hepsi derlendi, UE 5.8):**
+- **`UThrowableComponent` — Temas Hasarı ekseni:** `bDealContactDamage` / `ContactDamage` / `ThrownImpactSpeed`. "Eşyanın üstünden geçince hasar alma" sorunu çözüldü — hıza göre fırlatma-çarpması vs dokunma ayrımı. Şişe/tava dokununca acıtmaz (sadece atınca), bıçak dokununca da azaltılmış hasar verir (blade bölgesine).
+- **`UThrowableComponent` — Kırılma:** `bBreakOnImpact` / `BreakImpactSpeed` / `OnBreak(Location)` BP kancası + `MulticastBreak` (component replike edildi). Şişe/vazo sert çarpınca parçalanır: mesh gizle + collision kapat + kozmetik kanca (her makinede), sunucu 0.2sn sonra Destroy.
+- **`UMeleeComponent` — trace genişletme:** `Swing` artık `Pawn + WorldDynamic + PhysicsBody` object-type sorgusu; melee eskiden sadece yaratık/oyuncuya vururken artık yıkılabilir prop/kapı/yerdeki eşyalara da vuruyor.
+- **Kavram netleştirmesi (kod yok):** Throwable/Melee parent SINIF değil COMPONENT. Aynı BP'ye ikisi birden eklenince eşya hem fırlatılır hem savrulur (bkz. bölüm 3 "KOMBİNASYON").
+
+**Editörde bekleyen (bu oturumun kodları için):**
+- **Şişe BP:** `ThrowableComponent` → `bDealContactDamage` KAPALI + `bBreakOnImpact` AÇIK (`BreakImpactSpeed` ayarla). `OnBreak`'e cam kırılma sesi/kıymık Niagara (kozmetik).
+- **Bıçak (MyThrowableItem) BP:** `bDealContactDamage` AÇIK + `ContactDamage` ayarla. Ayrıca **MeleeComponent EKLE** (hem fırlat hem savur). `OnSwingHit`'e animasyon/ses.
+- **Melee istenen diğer item'lar (sopa/kürek):** parent `AInteractableItem`, Components → ThrowableComponent + MeleeComponent ekle.
+
+**Sıradaki mantıklı adım:** Bu oturumun editör kurulumları (şişe kırılma + bıçak melee) + hâlâ bekleyen BP_ExtractionZone çıkış akışı testi ve BP_RitualBindZone kurulumu.
 
 ---
 
