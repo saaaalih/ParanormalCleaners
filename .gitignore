@@ -1,0 +1,61 @@
+# === Unreal Engine / Visual Studio generated (repo kökü üst klasör, UE projesi alt klasörde
+# olduğu için pattern'ler ANCHOR'suz = her derinlikte eşleşir) ===
+
+# Visual Studio
+.vs/
+.vsconfig
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Compiled Dynamic libraries
+*.so
+*.dylib
+*.dll
+
+# Fortran module files
+*.mod
+
+# Compiled Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+*.ipa
+
+# Generated project files
+*.xcodeproj
+*.xcworkspace
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+
+# Precompiled Assets
+SourceArt/**/*.png
+SourceArt/**/*.tga
+
+# Built data for maps
+*_BuiltData.uasset
+
+# === UE generated klasörler (her derinlikte: hem kök hem alt-proje) ===
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Plugins/**/Binaries/
+Plugins/**/Intermediate/

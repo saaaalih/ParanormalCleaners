@@ -1,0 +1,148 @@
+# ParanormalCleaners — Kod & İçerik İndeksi
+
+> Projenin gezinme haritası: hangi dosya nerede, ne işe yarar, neyle konuşur.
+> Mimarinin DERİN anlatımı `PROJECT_HANDOFF.md`'de; burası TERSE hızlı-başvuru indeksidir.
+> Son güncelleme: 2026-07-21 (21 C++ sınıfı + editör BP'leri indekslendi)
+
+Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · UE 5.7
+
+---
+
+## 1. Kaynak Kod Haritası (sistemlere göre)
+
+### Oyuncu
+| Dosya | Satır | Görev |
+|---|---|---|
+| `ParanormalCharacter.h/.cpp` | 256 / 626 | Gerçek FPS karakter: pickup/throw/use/melee/drop (Server RPC), sprint/crouch, ServerInteract (IInteractable), gürültü kancaları, ölüm/respawn, dost ateşi tespiti |
+
+### Etkileşim & Eşyalar
+| Dosya | Satır | Görev |
+|---|---|---|
+| `IInteractable.h` | 34 | Etkileşim sözleşmesi: `OnInteract`/`CanInteract`/`GetInteractionPrompt` (interface) |
+| `InteractableItem.h/.cpp` | 79 / 158 | Temel eşya (AActor, IInteractable): pickup/drop/use, replike `bIsPickedUp` |
+| `UsableItem.h/.cpp` | 39 / 40 | Aç/kapa eşya (el feneri/radyo): `bIsActive`, `ToggleUse` |
+| `ThrowableComponent.h/.cpp` | 146 / 235 | Fırlatma davranışı component'i: impuls, spin/tumble, bölgesel bıçak hasarı, saplanma, Niagara iz, çarpma gürültüsü |
+| `MeleeComponent.h/.cpp` | 46 / 63 | Yakın dövüş component'i: sphere trace, cooldown, hasar, `OnSwingHit` kancası |
+
+### Çevre & Ritüel
+| Dosya | Satır | Görev |
+|---|---|---|
+| `DestructibleProp.h/.cpp` | 78 / 83 | Yıkılabilir obje: HealthComp, kırılınca fatura cezası + gürültü |
+| `RitualReceptacle.h/.cpp` | 103 / 127 | Ritüel yuvası (kazan): tag'li eşyayı yakar, görev ilerletir, MAX gürültü. **Önkoşul kapısı var** |
+| `RitualBindZone.h/.cpp` | 112 / 158 | **[YENİ]** Zincirleme noktası: bölgedeki yaratığa süresiz stun; `ReleaseCreature` |
+| `ExtractionZone.h/.cpp` | 101 / 183 | **[YENİ]** Kayık/minibüs: giriş (Preparing→InProgress) + çıkış (Extraction→Completed) faz döngüsü |
+
+### Yaratık (AI)
+| Dosya | Satır | Görev |
+|---|---|---|
+| `ParanormalCreature.h/.cpp` | 225 / 333 | Yaratık gövdesi: can, saldırı, ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, def olma/ödül |
+| `CreatureAIController.h/.cpp` | 136 / 308 | Beyin: FSM (Wandering/Chasing/Investigating), görüş+işitme algısı, **stun duraklatma**, **algı UPROPERTY'leri** |
+
+### Can Sistemi (ortak)
+| Dosya | Satır | Görev |
+|---|---|---|
+| `HealthComponent.h/.cpp` | 95 / 104 | Can/hasar/ölüm TEK kaynağı (Character+Creature+Prop). `OnHealthChanged`/`OnDamaged`/`OnDeath`, `Heal`, **`Kill`** |
+
+### Gürültü Motoru
+| Dosya | Satır | Görev |
+|---|---|---|
+| `ParanormalNoiseEmitter.h/.cpp` | 36 / 23 | Küresel gürültü kapısı: `EmitNoise` → UAISense_Hearing (sunucu-yetkili) |
+
+### Framework (kurallar & durum)
+| Dosya | Satır | Görev |
+|---|---|---|
+| `ParanormalGameMode.h/.cpp` | 57 / 88 | Kurallar (sunucu): sınıf bağlama, respawn, DamageLedger subobject |
+| `ParanormalGameState.h/.cpp` | 140 / 107 | Ortak durum: MissionPhase, FinalBill, MissionManager subobject, **global olay kanalı** (banish/died/prop/FF) |
+| `ParanormalPlayerState.h/.cpp` | 49 / 52 | Kişisel: `Coins` (`AddCoins`), `AddMissionScore` |
+
+### Görev & Muhasebe
+| Dosya | Satır | Görev |
+|---|---|---|
+| `MissionManagerComponent.h/.cpp` | 113 / 191 | Hedef listesi (replike), `EnsureObjective`/`RegisterObjectiveProgress`, **sıralı zincir** (`PrerequisiteObjectiveID`/`CanRegisterProgress`) |
+| `BillingTypes.h` | 92 | Struct'lar: `FDamageLedgerEntry`/`FPlayerBillEntry`/`FMissionBill` |
+| `DamageLedgerComponent.h/.cpp` | 77 / 181 | Hasar defteri: prop/FF kayıtları → bölüm sonu `FinalizeBill` + coin dağıtımı |
+
+### Modül altyapısı
+| Dosya | Görev |
+|---|---|
+| `ParanormalCleaners.h/.cpp` | Modül giriş noktası (IMPLEMENT_PRIMARY_GAME_MODULE) |
+| `IInteractable.cpp` | Interface gövdesi (boş — UHT için) |
+| `ParanormalCleaners.Build.cs` | Bağımlılıklar: Core/Engine/EnhancedInput + Niagara/AIModule/NavigationSystem/GameplayTasks |
+
+---
+
+## 2. Sınıf Hiyerarşisi
+
+```
+AActor
+├── AInteractableItem (IInteractable)      → eşya taban
+│   └── AUsableItem                        → aç/kapa eşya
+├── ADestructibleProp (IInteractable)      → yıkılabilir çevre
+├── ARitualReceptacle (IInteractable)      → ritüel yuvası
+├── ARitualBindZone (IInteractable)        → zincirleme noktası  [YENİ]
+├── AExtractionZone                        → kayık/minibüs        [YENİ]
+└── AMyExtractionZone : AExtractionZone    → ⚠ BOŞ/GEREKSİZ (bkz. §6)
+
+ACharacter
+├── AParanormalCharacter                   → oyuncu
+└── AParanormalCreature                    → yaratık gövdesi
+
+AAIController → ACreatureAIController       → yaratık beyni
+AGameModeBase → AParanormalGameMode
+AGameStateBase → AParanormalGameState
+APlayerState → AParanormalPlayerState
+
+UActorComponent
+├── UHealthComponent                       → ortak can
+├── UThrowableComponent / UMeleeComponent  → eşya davranışları
+├── UMissionManagerComponent               → görev (GameState üstünde)
+└── UDamageLedgerComponent                 → fatura (GameMode üstünde)
+
+UBlueprintFunctionLibrary → UParanormalNoiseEmitter
+```
+
+---
+
+## 3. Sistemler Arası Akış (özet)
+
+- **Hasar → ölüm:** `ApplyDamage` → `UHealthComponent::HandleTakeAnyDamage` → `OnDeath` → sahibinin politikası (Character=respawn / Creature=banish+ödül / Prop=fatura). `Kill()` hasarı atlar, aynı OnDeath'i tetikler.
+- **Gürültü → AI:** herhangi bir eylem → `EmitNoise` → Hearing → `CreatureAIController` Investigating (sesin konumuna gider).
+- **Ritüel → zafer:** RitualReceptacle 3/3 → `MissionManager` yaratıkları Weakened + faz Extraction → ExtractionZone'a biniş → Completed → `DamageLedger` fatura + coin.
+- **Olay kanalı:** kaynaklar `GameState->Notify*` çağırır; tüketiciler (MissionManager, DamageLedger) `GameState->On*` dinler — doğrudan bağ yok.
+
+---
+
+## 4. Blueprint ↔ C++ Eşlemesi
+
+Aktif proje BP'leri `Content/Blueprints/anlık/` altında:
+
+| Blueprint | C++ ebeveyn | Not |
+|---|---|---|
+| `MyParanormalCharacter` | `AParanormalCharacter` | SKM_Manny_Simple + ABP_Unarmed |
+| `BP_Creature` | `AParanormalCreature` | SKM_Quinn_Simple |
+| `MyThrowableItem` | `AInteractableItem` (+ThrowableComponent) | mutfak bıçağı |
+| `BP_CursedItem` | `AInteractableItem` | Actor Tag: `RitualItem` |
+| `BP_DestructibleProp` | `ADestructibleProp` | |
+| `BP_RitualReceptacle` | `ARitualReceptacle` | |
+| `BP_ExtractionZone` | `AExtractionZone` | ✅ oluşturulmuş |
+| `BP_ParanormalGameState` | `AParanormalGameState` | GameMode'un Game State Class'ı |
+| `WBP_HealthBar` | UUserWidget | HealthComp->OnHealthChanged'e bağlı |
+| `BP_FirstPersonGameMode` (`Content/FirstPerson/Blueprints`) | `AParanormalGameMode` | reparent edilmiş |
+
+**Girdi aksiyonları** (`Content/Input/Actions/`): IA_Move/Look/Jump/Interact/Throw/Use/Melee/Drop/Sprint/Crouch → `IMC_Default`.
+**Absürt eşya varlıkları** (`Content/Blueprints/denem/`): hançer, kepçe, şırınga, şişe, tava (mesh+materyal, henüz BP'leşmemiş).
+
+---
+
+## 5. Editörde Bekleyen (bkz. PROJECT_HANDOFF.md §5)
+
+Kod tamam, editör kurulumu bekleyen: BP_ExtractionZone yerleştir+ayarla, BP_RitualBindZone oluştur, stun/algı/ExtractionZone/BindZone BP kancaları (kozmetik), fatura & görev listesi UI (WBP).
+
+---
+
+## 6. İşaretler / Uyarılar
+
+- ⚠ **`MyExtractionZone.h/.cpp` (AMyExtractionZone):** `AExtractionZone`'dan türetilmiş TAMAMEN BOŞ C++ alt sınıfı. Muhtemelen Blueprint yapmak isterken yanlışlıkla C++ sınıfı olarak oluşturuldu. Gereksiz — BP için gerekmez. Silinebilir (editör kapalıyken sil + proje dosyalarını yeniden üret) ya da yok sayılabilir. `BP_ExtractionZone` zaten doğru şekilde `AExtractionZone`'dan yapılmış.
+- 🔁 **Yinelenen BP'ler:** `BP_DestructibleProp` ve `BP_Creature` hem `Content/Blueprints/` hem `Content/Blueprints/anlık/` altında görünüyor — hangisinin canlı olduğunu netleştir, birini temizle.
+- 🧹 **.gitignore yok:** repo `Binaries/Intermediate/Saved/DerivedDataCache` klasörlerini takip ediyor (UE 5.8 geçişi öncesi temizlenmeli).
+- 📦 **Content:** 322 uasset'in çoğu şablon/starter (Mannequins, FirstPerson, Pistol/Rifle animasyonları) — oyuna özel varlıklar `Content/Blueprints/` altında yoğunlaşıyor.

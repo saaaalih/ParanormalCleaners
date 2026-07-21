@@ -1,0 +1,262 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "ParanormalCharacter.generated.h"
+
+class UCameraComponent;
+class AInteractableItem;
+class UInputMappingContext;
+class UInputAction;
+struct FInputActionValue;
+
+UCLASS()
+class PARANORMALCLEANERS_API AParanormalCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	// Sets default values for this character's properties
+	AParanormalCharacter();
+
+protected:
+	// Called when the game starts or when spawned
+	virtual void BeginPlay() override;
+
+public:
+	// Called every frame
+	virtual void Tick(float DeltaTime) override;
+
+	// Called to bind functionality to input
+	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+	// Network Replication Setup
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	// --- COMPONENTS ---
+
+	// Gerçek FPS kamera: kapsüle göz hizasında sabitlenir, SpringArm YOK.
+	// TryPickup/Throw/Melee trace'leri bu kameradan atıldığı için nişan hissi birebir doğrudur.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera", meta = (AllowPrivateAccess = "true"))
+	UCameraComponent* CameraComp;
+
+	// --- INPUT ---
+
+	// Yürüme/zıplama vb. temel input'ları içeren varsayılan Mapping Context
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputMappingContext* DefaultMappingContext;
+
+	// Fareye özel bakış hassasiyeti için opsiyonel ikinci context (atanmazsa kullanılmaz)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputMappingContext* MouseLookMappingContext;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* MoveAction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* LookAction;
+
+	// Fareye özel bakış aksiyonu; atanmazsa LookAction kullanılır
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* MouseLookAction;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* JumpAction;
+
+	// Aşağıdaki aksiyonlar atanırsa C++ bağlar; atanmazsa sessizce es geçilir.
+	// (BP'deki eski tuş node'ları ile ÇİFT bağlamayın — aynı input iki kez tetiklenir.)
+
+	// E — bakılan eşyayı al (TryPickup)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* InteractAction;
+
+	// Eldeki eşyayı fırlat (ThrowItem)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* ThrowAction;
+
+	// Eldeki eşyayı kullan/aç-kapa (UseItem)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* UseAction;
+
+	// Eldeki eşyayla vur (MeleeItem)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* MeleeAction;
+
+	// Eldeki eşyayı sessizce yere bırak (DropItem)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* DropAction;
+
+	// Basılı tutarken koş (Started/Completed)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* SprintAction;
+
+	// Basılı tutarken eğil (Started/Completed)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	UInputAction* CrouchAction;
+
+	// --- PROPERTIES ---
+
+	// Şu an elde tutulan eşya; tüm client'larda görünür olması için Replicated
+	UPROPERTY(Replicated, BlueprintReadWrite, Category = "Gameplay")
+	AInteractableItem* CurrentItem;
+
+	// TryPickup trace menzili
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Gameplay")
+	float InteractRange;
+
+	// Pickup trace'inin YARIÇAPI. 0 = ince çizgi (eski davranış), >0 = kalın küre süpürmesi.
+	// Küçük eşyalara (hançer vb.) tam nişan almak zor olduğu için forgiving bir yarıçap:
+	// eşyanın tam üstüne değil YAKININA bakmak yeter. Sunucu menzil kontrolü değişmez.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Gameplay")
+	float PickupTraceRadius;
+
+	// --- NOISE (gürültü motoru kancaları; bkz. UParanormalNoiseEmitter) ---
+
+	// Koşarken periyodik ayak sesi şiddeti (yaratık duyar); 0 = koşma sessiz
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Noise")
+	float SprintNoiseLoudness;
+
+	// İki koşu ayak sesi raporu arasındaki süre (sn)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Noise")
+	float SprintNoiseInterval;
+
+	// Eşyayı yere bırakma sesi. Bilinçli olarak DÜŞÜK: Drop, fırlatmanın "sessiz" alternatifidir —
+	// oyuncuya gürültüsüz oynama seçeneği bırakılır (sessizlik teması)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Noise")
+	float DropNoiseLoudness;
+
+	// --- MOVEMENT ---
+
+	// Hızın TEK kaynağı bu iki değerdir: CharacterMovement'taki MaxWalkSpeed'i BP'den elle
+	// değiştirmeyin — sprint bitince WalkSpeed geri yazılır, eliniz boşa gider.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement")
+	float WalkSpeed;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Movement")
+	float SprintSpeed;
+
+	// Değiştiğinde tüm client'larda OnRep_IsSprinting hız senkronunu yapar (animasyon BP'si de okuyabilir)
+	UPROPERTY(ReplicatedUsing = OnRep_IsSprinting, VisibleAnywhere, BlueprintReadOnly, Category = "Movement")
+	bool bIsSprinting;
+
+	// --- HEALTH ---
+
+	// Can/hasar/ölüm artık tek merkezde: UHealthComponent. Can değeri, MaxHealth ve replikasyon
+	// bu component'te yaşar; BP'de canı ayarlamak için Components'ten HealthComp'u seçin.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Health", meta = (AllowPrivateAccess = "true"))
+	class UHealthComponent* HealthComp;
+
+	// bIsDead sorgusunu component'e devreder (eski çağrı yerleri değişmeden çalışır)
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Health")
+	bool IsDead() const;
+
+	// Can her değiştiğinde tetiklenir; UI/ses/ekran efekti tasarımcısı C++'a dokunmadan
+	// Blueprint'te implement edebilir. HealthComp->OnHealthChanged'e bağlı kalır — bu sayede
+	// mevcut can barı Blueprint'iniz HİÇ değişmeden çalışmaya devam eder.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Health Events")
+	void OnHealthChanged(float NewHealth, float MaxHealthValue);
+
+	// Ölüm anında (tüm makinelerde) tetiklenir; ses/VFX/UI için Blueprint kancası
+	UFUNCTION(BlueprintImplementableEvent, Category = "Health Events")
+	void OnDeath();
+
+	// --- FUNCTIONS ---
+
+	// Alt sınıflar (özel karakter davranışları) ezebilsin diye virtual
+	// Pickup an item
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	virtual void PickupItem(AInteractableItem* Item);
+
+	// Throw the currently held item
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	virtual void ThrowItem();
+
+	// Use the currently held item
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	virtual void UseItem();
+
+	// Eldeki eşyayı fırlatmadan, sessizce yere bırak
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	virtual void DropItem();
+
+	// Koşmayı aç/kapat; lokal hız anında değişir (gecikme hissi olmasın), sunucuya da bildirilir
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	void SetSprinting(bool bNewSprinting);
+
+	// Elde tutulan eşyayı yakın dövüşte kullan (UMeleeComponent varsa)
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	virtual void MeleeItem();
+
+	// Kameradan ileriye LineTrace atar; hedef uygunsa sunucuya pickup bildirir
+	UFUNCTION(BlueprintCallable, Category = "Gameplay")
+	void TryPickup();
+
+protected:
+	// --- SERVER RPCs ---
+	// İstemci input'unu yetkili şekilde sunucuda işler (client-side prediction yok, otorite sunucuda)
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerTryPickup(AInteractableItem* Item);
+
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerThrowItem();
+
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerUseItem();
+
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerMeleeItem();
+
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerDropItem();
+
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerSetSprinting(bool bNewSprinting);
+
+	// IInteractable uygulayan eşya-dışı hedeflerle (ritüel yuvası, ileride kapı/kol) etkileşim.
+	// TryPickup'ın eşya bulamadığı ama interface bulduğu durumda çağrılır.
+	UFUNCTION(Server, Reliable, WithValidation, Category = "Gameplay")
+	void ServerInteract(AActor* Target);
+
+	// --- INPUT HANDLERS ---
+	void Move(const FInputActionValue& Value);
+	void Look(const FInputActionValue& Value);
+	void StartSprint();
+	void StopSprint();
+	// ACharacter'ın kendi Crouch()/UnCrouch() fonksiyonlarıyla isim çakışmasın diye "Handle" öneki
+	void HandleCrouchPressed();
+	void HandleCrouchReleased();
+
+	// --- SPRINT ---
+
+	// bIsSprinting'e göre MaxWalkSpeed'i uygular; her makinede aynı hız için tek nokta
+	void ApplySprintSpeed();
+
+	// bIsSprinting replicate olduğunda client'ta hızı senkron tutar
+	UFUNCTION()
+	void OnRep_IsSprinting();
+
+	// --- DEATH ---
+
+	// HealthComp->OnHealthChanged'e bağlanır; BP'deki OnHealthChanged kancasını besler (UI)
+	UFUNCTION()
+	void HandleHealthChanged(UHealthComponent* HC, float NewHealth, float MaxHealthValue);
+
+	// HealthComp->OnDamaged'e bağlanır (yalnızca sunucu): vuran BAŞKA BİR OYUNCUYSA dost ateşi
+	// olarak GameState olay kanalına bildirir; hasar defteri oradan faturalar
+	UFUNCTION()
+	void HandleDamagedForLedger(UHealthComponent* HC, float Damage, AController* InstigatedBy, AActor* DamageCauser);
+
+	// Son koşu ayak sesi raporunun zamanı (yalnızca sunucuda anlamlı)
+	float LastSprintNoiseTime;
+
+	// HealthComp->OnDeath'e bağlanır. TÜM makinelerde görselleri uygular; SUNUCUDA ayrıca
+	// ölüm politikasını çalıştırır (eşya bırak, GameMode'a/GameState'e haber, respawn zinciri).
+	// Alt sınıflar özel ölüm davranışı için ezebilsin diye virtual.
+	UFUNCTION()
+	virtual void HandleDeath(UHealthComponent* HC, AController* Killer);
+
+	// Ölümün GÖRSEL kısmı (ragdoll, collision kapatma); her makinede aynı ceset için ayrı tutulur
+	void ApplyDeathVisuals();
+};
