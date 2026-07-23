@@ -153,6 +153,27 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Creature|Stun")
 	bool IsStunned() const { return bIsStunned; }
 
+	// --- POSSESSION (eşya ele geçirme; UPossessableComponent ile eşleşen yaratık tarafı) ---
+
+	// Yaratık şu an bir eşyanın İÇİNDE mi (gövdesi gizli, AI duraklamış). Replike; AI controller okur.
+	UPROPERTY(ReplicatedUsing = OnRep_IsPossessing, VisibleAnywhere, BlueprintReadOnly, Category = "Creature|Possession")
+	bool bIsPossessing;
+
+	// Bir eşyayı ele geçir (sunucu; UPossessableComponent::ServerStartPossession çağırır): gövdeyi
+	// gizle, collision/hareketi kapat, AI'ı duraklat — "bir anda yaratık kayboldu". VesselLocation
+	// bilgi amaçlı (gövde olduğu yerde gizli kalır; çıkışta buraya/uzağa ışınlanır).
+	UFUNCTION(BlueprintCallable, Category = "Creature|Possession")
+	void EnterPossession(const FVector& VesselLocation);
+
+	// Ele geçirmeden çık (sunucu; UPossessableComponent bitişte çağırır): gövdeyi geri getir.
+	// bEscape=true (kap yok edildi): oyunculardan uzak bir nav noktasında belirir (kaçış).
+	// bEscape=false (normal/süre bitişi): eşyanın konumunda (VesselLocation) belirir.
+	UFUNCTION(BlueprintCallable, Category = "Creature|Possession")
+	void ExitPossession(const FVector& VesselLocation, bool bEscape);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Creature|Possession")
+	bool IsPossessing() const { return bIsPossessing; }
+
 	// --- BLUEPRINT HOOKS (VFX/ses/animasyon; tasarımcı C++'a dokunmadan implement eder) ---
 
 	// Can her değiştiğinde (tüm makinelerde) tetiklenir
@@ -184,6 +205,14 @@ public:
 	// Stun bittiğinde (tüm makinelerde) tetiklenir — silkinme, normale dönüş
 	UFUNCTION(BlueprintImplementableEvent, Category = "Creature|Events")
 	void OnStunEnded();
+
+	// Bir eşyaya girerken (tüm makinelerde) tetiklenir — yaratık eşyaya "emiliyor" efekti/dumanı
+	UFUNCTION(BlueprintImplementableEvent, Category = "Creature|Events")
+	void OnEnterPossession();
+
+	// Eşyadan çıkarken (tüm makinelerde) tetiklenir — yaratık yeniden maddeleşme efekti
+	UFUNCTION(BlueprintImplementableEvent, Category = "Creature|Events")
+	void OnExitPossession();
 
 protected:
 	// HealthComp->OnHealthChanged'e bağlanır; BP kancasını (OnCreatureHealthChanged) besler
@@ -217,6 +246,13 @@ protected:
 	// bIsStunned replicate olduğunda client'ta stun BP kancalarını tetikler
 	UFUNCTION()
 	void OnRep_IsStunned();
+
+	// bIsPossessing replicate olduğunda client'ta gizlenme görsellerini + BP kancasını uygular
+	UFUNCTION()
+	void OnRep_IsPossessing();
+
+	// Gövdeyi gizle/geri getir (mesh görünürlük + capsule collision + hareket); tüm makinelerde aynı
+	void ApplyPossessionVisuals(bool bHide);
 
 	float LastAttackTime;
 

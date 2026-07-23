@@ -56,6 +56,8 @@ UThrowableComponent::UThrowableComponent()
 	ImpactNoiseLoudness = 1.5f;
 	ImpactNoiseCooldown = 0.5f;
 	LastImpactNoiseTime = -100.f;
+
+	bSuspended = false;
 }
 
 FVector UThrowableComponent::GetLocalBladeAxisVector() const
@@ -188,6 +190,10 @@ void UThrowableComponent::Throw(FVector Direction)
 void UThrowableComponent::OnOwnerHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
 	AActor* Owner = GetOwner();
+
+	// Ele geçirilmişken (possession) throwable çarpma mantığı tamamen susar: hasar/kırılma/gürültü/
+	// saplanma UPossessableComponent'e devredilmiştir (bkz. SetSuspended).
+	if (bSuspended) return;
 
 	// Hasar hesaplaması her zaman sunucuda; server-authoritative deseni korunur
 	if (!Owner || !Owner->HasAuthority() || !OtherActor || OtherActor == Owner) return;

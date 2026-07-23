@@ -2,9 +2,9 @@
 
 > Projenin gezinme haritası: hangi dosya nerede, ne işe yarar, neyle konuşur.
 > Mimarinin DERİN anlatımı `PROJECT_HANDOFF.md`'de; burası TERSE hızlı-başvuru indeksidir.
-> Son güncelleme: 2026-07-21 (21 C++ sınıfı + editör BP'leri indekslendi)
+> Son güncelleme: 2026-07-23 (possession/ele geçirme altyapısı: UPossessableComponent + yaratık tarafı)
 
-Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · UE 5.7
+Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · UE 5.8
 
 ---
 
@@ -21,8 +21,9 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 | `IInteractable.h` | 34 | Etkileşim sözleşmesi: `OnInteract`/`CanInteract`/`GetInteractionPrompt` (interface) |
 | `InteractableItem.h/.cpp` | 79 / 158 | Temel eşya (AActor, IInteractable): pickup/drop/use, replike `bIsPickedUp` |
 | `UsableItem.h/.cpp` | 39 / 40 | Aç/kapa eşya (el feneri/radyo): `bIsActive`, `ToggleUse` |
-| `ThrowableComponent.h/.cpp` | 146 / 235 | Fırlatma davranışı component'i: impuls, spin/tumble, bölgesel bıçak hasarı, saplanma, Niagara iz, çarpma gürültüsü |
-| `MeleeComponent.h/.cpp` | 46 / 63 | Yakın dövüş component'i: sphere trace, cooldown, hasar, `OnSwingHit` kancası |
+| `ThrowableComponent.h/.cpp` | — | Fırlatma davranışı component'i: impuls, spin/tumble, bölgesel bıçak hasarı, saplanma, Niagara iz, çarpma gürültüsü, **temas hasarı** (hız ayrımı), **kırılma** (`bBreakOnImpact`/`OnBreak`), **`SetSuspended`** (possession sırasında sus) |
+| `MeleeComponent.h/.cpp` | 46 / 71 | Yakın dövüş component'i: sphere trace (Pawn+WorldDynamic+PhysicsBody), cooldown, hasar, `OnSwingHit` kancası |
+| `PossessableComponent.h/.cpp` | — | **[YENİ]** Ele geçirilebilir davranışı: yaratık eşyayı possesler, eşya fizikle oyuncuya savrulur (lunge) + temas hasarı + gürültü; `CanBePossessed`/`ServerStartPossession`/`FindNearestPossessable` (AI sözleşmesi); kap yok olunca yaratık kaçar |
 
 ### Çevre & Ritüel
 | Dosya | Satır | Görev |
@@ -35,8 +36,8 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 ### Yaratık (AI)
 | Dosya | Satır | Görev |
 |---|---|---|
-| `ParanormalCreature.h/.cpp` | 225 / 333 | Yaratık gövdesi: can, saldırı, ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, def olma/ödül |
-| `CreatureAIController.h/.cpp` | 136 / 308 | Beyin: FSM (Wandering/Chasing/Investigating), görüş+işitme algısı, **stun duraklatma**, **algı UPROPERTY'leri** |
+| `ParanormalCreature.h/.cpp` | — | Yaratık gövdesi: can, saldırı, ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, **possession** (`EnterPossession`/`ExitPossession`/`IsPossessing`), def olma/ödül |
+| `CreatureAIController.h/.cpp` | 136 / 308 | Beyin: FSM (Wandering/Chasing/Investigating), görüş+işitme algısı, **stun duraklatma**, **possession duraklatma**, **algı UPROPERTY'leri** |
 
 ### Can Sistemi (ortak)
 | Dosya | Satır | Görev |
@@ -95,6 +96,7 @@ APlayerState → AParanormalPlayerState
 UActorComponent
 ├── UHealthComponent                       → ortak can
 ├── UThrowableComponent / UMeleeComponent  → eşya davranışları
+├── UPossessableComponent                  → ele geçirilebilir davranışı  [YENİ]
 ├── UMissionManagerComponent               → görev (GameState üstünde)
 └── UDamageLedgerComponent                 → fatura (GameMode üstünde)
 
@@ -109,6 +111,7 @@ UBlueprintFunctionLibrary → UParanormalNoiseEmitter
 - **Gürültü → AI:** herhangi bir eylem → `EmitNoise` → Hearing → `CreatureAIController` Investigating (sesin konumuna gider).
 - **Ritüel → zafer:** RitualReceptacle 3/3 → `MissionManager` yaratıkları Weakened + faz Extraction → ExtractionZone'a biniş → Completed → `DamageLedger` fatura + coin.
 - **Olay kanalı:** kaynaklar `GameState->Notify*` çağırır; tüketiciler (MissionManager, DamageLedger) `GameState->On*` dinler — doğrudan bağ yok.
+- **Possession (ele geçirme):** AI `FindNearestPossessable` → `ServerStartPossession` → yaratık `EnterPossession` (gizlenir, AI durur) + eşya fizikle oyuncuya savrulur (lunge/temas hasarı). Bitiş: süre dolar → yaratık eşyanın konumunda belirir; kap yok edilir → yaratık uzağa kaçar. Yaratık NE ZAMAN/NE seçer = AI lane; davranış = UPossessableComponent.
 
 ---
 
@@ -137,6 +140,8 @@ Aktif proje BP'leri `Content/Blueprints/anlık/` altında:
 ## 5. Editörde Bekleyen (bkz. PROJECT_HANDOFF.md §5)
 
 Kod tamam, editör kurulumu bekleyen: BP_ExtractionZone yerleştir+ayarla, BP_RitualBindZone oluştur, stun/algı/ExtractionZone/BindZone BP kancaları (kozmetik), fatura & görev listesi UI (WBP).
+
+**Possession (2026-07-23):** TV/prop'a `PossessableComponent` ekle (**mesh Mobility=Movable**, yoksa uçmaz) + bıçağa (`MyThrowableItem`) `PossessableComponent` ekle. Yaratık AI'ı henüz possession çağırmıyor (arkadaşının lane'i) — test için debug tuşuyla `FindNearestPossessable`+`ServerStartPossession`. BP kancaları (`OnPossessionStarted`/`OnPossessedLunge`, `OnEnterPossession`) kozmetik.
 
 ---
 

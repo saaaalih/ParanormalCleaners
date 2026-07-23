@@ -8,6 +8,7 @@
 #include "Net/UnrealNetwork.h"
 #include "ParanormalCharacter.h"
 #include "ThrowableComponent.h"
+#include "PossessableComponent.h"
 
 // Sets default values
 AInteractableItem::AInteractableItem()
@@ -130,6 +131,17 @@ void AInteractableItem::OnInteract_Implementation(AActor* InteractingActor)
 
 bool AInteractableItem::CanInteract_Implementation() const
 {
+	// Ele geçirilmiş (uçan/saldıran) eşya alınamaz — yoksa oyuncu yanlışlıkla alıp possession'ı
+	// sessizce bozardı (Interact fiziği kapatıp socket'e snap eder). FindComponentByClass deseni
+	// mevcut kodla tutarlı; AInteractableItem possession'ın DETAYINI bilmez, "ele geçirilmiş mi" der.
+	if (const UPossessableComponent* Possessable = FindComponentByClass<UPossessableComponent>())
+	{
+		if (Possessable->bIsPossessed)
+		{
+			return false;
+		}
+	}
+
 	return !bIsPickedUp;
 }
 

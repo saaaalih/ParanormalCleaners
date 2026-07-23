@@ -112,6 +112,14 @@ void ACreatureAIController::Tick(float DeltaTime)
 		return;
 	}
 
+	// Bir eşyayı ele geçirmişken (possession) gövde gizli/kapalıdır: FSM tamamen duraklar.
+	// Kontrol tamamen eşyaya (UPossessableComponent) geçmiştir; possession bitince gövde geri
+	// gelir ve State korunduğu için kaldığı yerden devam eder.
+	if (Creature->IsPossessing())
+	{
+		return;
+	}
+
 	switch (State)
 	{
 	case ECreatureAIState::Wandering:

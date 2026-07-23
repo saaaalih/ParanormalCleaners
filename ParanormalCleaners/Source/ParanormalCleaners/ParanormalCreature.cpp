@@ -11,6 +11,8 @@
 #include "GameFramework/DamageType.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "AIController.h"
+#include "NavigationSystem.h"
 #include "TimerManager.h"
 
 AParanormalCreature::AParanormalCreature()
@@ -52,6 +54,9 @@ AParanormalCreature::AParanormalCreature()
 
 	// Stun güç durumundan bağımsız ayrı eksen; doğuşta stunsuz
 	bIsStunned = false;
+
+	// Possession: doğuşta bir eşyanın içinde değil
+	bIsPossessing = false;
 }
 
 void AParanormalCreature::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -60,6 +65,7 @@ void AParanormalCreature::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 
 	DOREPLIFETIME(AParanormalCreature, CreatureState);
 	DOREPLIFETIME(AParanormalCreature, bIsStunned);
+	DOREPLIFETIME(AParanormalCreature, bIsPossessing);
 }
 
 void AParanormalCreature::BeginPlay()
@@ -204,6 +210,111 @@ void AParanormalCreature::OnRep_IsStunned()
 	else
 	{
 		OnStunEnded();
+	}
+}
+
+void AParanormalCreature::EnterPossession(const FVector& VesselLocation)
+{
+	// Zaten bir eşyanın içindeyse veya def edildiyse yeni possession başlamaz
+	if (!HasAuthority() || bIsPossessing || IsBanished())
+	{
+		return;
+	}
+
+	bIsPossessing = true;
+
+	// AI'ı hemen durdur (controller Tick'i de IsPossessing() ile duraklayacak ama bekleme olmasın)
+	if (AAIController* AI = Cast<AAIController>(GetController()))
+	{
+		AI->StopMovement();
+	}
+
+	// Sunucu (listen host) OnRep almaz; gizlenme görsellerini + kancayı elle uygula
+	ApplyPossessionVisuals(true);
+	OnEnterPossession();
+}
+
+void AParanormalCreature::ExitPossession(const FVector& VesselLocation, bool bEscape)
+{
+	if (!HasAuthority() || !bIsPossessing)
+	{
+		return;
+	}
+
+	// Belireceği konumu belirle: kaçışsa oyunculardan uzak bir nav noktası, değilse eşyanın konumu
+	FVector ReappearLocation = VesselLocation;
+	if (UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
+	{
+		if (bEscape)
+		{
+			// Kap yok edildi: uzakta yeniden belir (savunmasız pencere yok, kaçışçı/korkutucu his).
+			// Geniş yarıçapta rastgele erişilebilir nokta; bulunamazsa eşyanın konumunda belirir.
+			FNavLocation FarPoint;
+			if (NavSys->GetRandomReachablePointInRadius(VesselLocation, 3000.f, FarPoint))
+			{
+				ReappearLocation = FarPoint.Location;
+			}
+		}
+		else
+		{
+			// Normal bitiş: eşyanın konumunu navmesh'e izdüşür (zeminde geçerli nokta olsun)
+			FNavLocation Projected;
+			if (NavSys->ProjectPointToNavigation(VesselLocation, Projected, FVector(200.f, 200.f, 500.f)))
+			{
+				ReappearLocation = Projected.Location;
+			}
+		}
+	}
+
+	// Önce ışınla (client'lar bIsPossessing=false OnRep'iyle görünür olduğunda doğru yerde olsun),
+	// sonra görünürlüğü/collision'ı geri getir
+	SetActorLocation(ReappearLocation, false, nullptr, ETeleportType::TeleportPhysics);
+
+	bIsPossessing = false;
+
+	// Sunucu (listen host) OnRep almaz; geri getirme görsellerini + kancayı elle uygula
+	ApplyPossessionVisuals(false);
+	OnExitPossession();
+}
+
+void AParanormalCreature::OnRep_IsPossessing()
+{
+	ApplyPossessionVisuals(bIsPossessing);
+	if (bIsPossessing)
+	{
+		OnEnterPossession();
+	}
+	else
+	{
+		OnExitPossession();
+	}
+}
+
+void AParanormalCreature::ApplyPossessionVisuals(bool bHide)
+{
+	// Def edilmiş (ragdoll) yaratıkta possession görsellerini uygulama — çelişen collision/hareket durumu
+	if (IsBanished())
+	{
+		return;
+	}
+
+	SetActorHiddenInGame(bHide);
+
+	if (GetCapsuleComponent())
+	{
+		GetCapsuleComponent()->SetCollisionEnabled(bHide ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+	}
+
+	if (GetCharacterMovement())
+	{
+		if (bHide)
+		{
+			GetCharacterMovement()->DisableMovement();
+		}
+		else
+		{
+			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		}
 	}
 }
 

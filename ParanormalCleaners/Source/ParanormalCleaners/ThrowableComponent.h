@@ -173,6 +173,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Throwable")
 	void StopTrail();
 
+	// Askıya alma: açıkken OnOwnerHit hiç iş yapmaz (hasar/kırılma/gürültü/saplanma yok).
+	// UPossessableComponent, eşya ele geçirilmişken bunu açar — uçan bir bıçak hem possession hem
+	// throwable hasarı vermesin veya sert çarpınca erken kırılıp possession'ı bozmasın diye. Runtime
+	// durumu (transient); BP'de görünmez, possession bitince geri kapatılır.
+	UFUNCTION(BlueprintCallable, Category = "Throwable")
+	void SetSuspended(bool bNewSuspended) { bSuspended = bNewSuspended; }
+
 protected:
 	// Fırlatma anında eşyayı tutan pawn'ın controller'ı; çarpma hasarında EventInstigator olarak
 	// geçilir ki hasarı/öldürmeyi KİMİN yaptığı bilinsin (coin/puan ödülü buna dayanır).
@@ -203,4 +210,8 @@ protected:
 
 	// Son gürültü raporunun zamanı; ImpactNoiseCooldown ile karşılaştırılır
 	float LastImpactNoiseTime;
+
+	// Possession sırasında OnOwnerHit'i tamamen susturmak için (bkz. SetSuspended). Replike edilmez;
+	// hasar/kırılma sunucuda değerlendirildiği için sunucudaki değer belirleyicidir.
+	bool bSuspended;
 };
