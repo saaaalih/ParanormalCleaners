@@ -11,6 +11,7 @@
 #include "Perception/AISense_Hearing.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "NavigationSystem.h"
+#include "Engine/Engine.h"
 
 ACreatureAIController::ACreatureAIController()
 {
@@ -76,6 +77,10 @@ void ACreatureAIController::BeginPlay()
 
 		GetPerceptionComponent()->ConfigureSense(*SightConfig);
 		GetPerceptionComponent()->ConfigureSense(*HearingConfig);
+
+		// Runtime'da (BeginPlay dahil) değiştirilen sense config'i ancak listener güncellemesi
+		// istenirse algı sistemine işler; bu çağrı olmadan yeniden-config sessizce askıda kalabilir.
+		GetPerceptionComponent()->RequestStimuliListenerUpdate();
 	}
 }
 
@@ -217,6 +222,8 @@ void ACreatureAIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus
 
 		// Kaynak oyuncu olmasa bile (sahipsiz çarpma, ileride: possessed TV) ses sestir;
 		// yaratık her durumda sesin KONUMUNA bakmaya gider — Actor'a değil (wallhack yok)
+		// GEÇİCİ TEŞHİS (görüş/işitme ayrımı doğrulanınca silinecek)
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Yellow, TEXT("[AI] SES duyuldu -> Investigating"));
 		StartInvestigating(Stimulus.StimulusLocation);
 		return;
 	}
@@ -230,6 +237,8 @@ void ACreatureAIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus
 
 	if (Stimulus.WasSuccessfullySensed())
 	{
+		// GEÇİCİ TEŞHİS (görüş algısı doğrulanınca silinecek)
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Green, TEXT("[AI] GORUS: oyuncu goruldu -> Chasing"));
 		// Görüldü: hedefle (zaten hedefse görüş tazelendi demektir)
 		SetTarget(PlayerChar);
 	}

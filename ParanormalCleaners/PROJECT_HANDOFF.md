@@ -2,7 +2,8 @@
 
 > Bu döküman, projeyi bir sonraki AI oturumuna (veya yeni bir ekip üyesine) sıfırdan anlatmak için hazırlandı.
 > Ana mimariyi, iş bölümünü, yapılmış/yapılacak işleri, tasarım vizyonunu ve fikir havuzunu içerir.
-> Son güncelleme: 2026-07-23 (possession/ele geçirme altyapısı: UPossessableComponent + yaratık EnterPossession/ExitPossession). Bkz. bölüm 5'teki "2026-07-23 oturumu".
+> Son güncelleme: 2026-07-26 (görüş algısı 5.8 regresyonu düzeltildi + possession yalancı-başarı düzeltmesi + possession editörde test edildi). Bkz. bölüm 5'teki "2026-07-26 oturumu".
+> Önceki: 2026-07-23 (possession/ele geçirme altyapısı: UPossessableComponent + yaratık EnterPossession/ExitPossession).
 > Önceki: 2026-07-22 (throwable temas hasarı + kırılma, melee trace genişletme, throwable+melee aynı item) · 2026-07-21 (UE 5.8 geçişi + hançer atış/pickup iyileştirmeleri + repo temizliği/force-push) · 2026-07-20 (bölüm 7 madde 1-6 kod olarak eklendi) · 2026-07-19 (5 omurga sistemi: güç durumu, gürültü, görev, fatura, ritüel yuvası)
 
 ---
@@ -126,7 +127,8 @@
 | **UE 5.8 geçişi** | ✅ TAMAM (2026-07-21): 5.8'de derleniyor, açılıyor, remote temizlendi |
 | **Hançer atış + pickup iyileştirme** | ✅ KOD + EDİTÖR TEST EDİLDİ (2026-07-21): uç öne hizalama, saplanma, forgiving pickup çalışıyor. HandleZoneLength ince ayarı oyuncuya kaldı |
 | **Throwable temas hasarı + kırılma, melee trace** | 🟨 **KOD TAMAM + derlendi (2026-07-22)**, editör kurulumu bekliyor: şişe BP (contact kapalı + break aç), bıçak BP (contact aç + MeleeComponent ekle), melee item'lara MeleeComponent |
-| **Possession (ele geçirme) altyapısı** | 🟨 **KOD TAMAM + derlendi (2026-07-23)**, editör kurulumu + AI bağlama bekliyor: TV/prop + bıçak BP'sine PossessableComponent ekle (prop mesh Movable), AI arkadaşı `ServerStartPossession` çağırır |
+| **Possession (ele geçirme) altyapısı** | ✅ ÇEKİRDEK TEST EDİLDİ (2026-07-26, kepçe ile): gizlenme + fizik savurma + temas hasarı çalışıyor. Kalan: TV (BP_TV) kurulumu, kaçış/süre senaryoları, AI bağlama (arkadaşın lane'i) |
+| **Görüş algısı 5.8 regresyonu** | ✅ DÜZELTİLDİ + TEST EDİLDİ (2026-07-26): oyuncu sight kaynağına açık kayıt (StimuliSourceComponent) + RequestStimuliListenerUpdate. Yaratık yeniden görüyor/kovalıyor/saldırıyor |
 
 ### Editörde kullanıcının yaptıkları (tamam)
 - FPS kamera; MyParanormalCharacter → SKM_Manny_Simple + ABP_Unarmed
@@ -201,6 +203,27 @@
 - BP kancalarına kozmetik VFX/ses (parlayan gözler, çığlık, emilme/maddeleşme) — opsiyonel.
 
 **Sıradaki mantıklı adım:** Possession'ı editörde kurup test etmek (TV uçuşu + temas hasarı + kaçış) + AI arkadaşıyla possession tetiklemeyi bağlamak. Ayrıca hâlâ bekleyen şişe/bıçak (2026-07-22) ve BP_ExtractionZone/BindZone kurulumları.
+
+### 2026-07-26 oturumunda yapılanlar (bu oturum)
+**Bulunan ve düzeltilen sorunlar (kod, derlendi UE 5.8):**
+- **GÖRÜŞ ALGISI REGRESYONU (kritik):** 5.8 geçişinden beri yaratık oyuncuyu GÖREMİYORDU — sadece işitme çalıştığı için sesin konumuna gelip saldırmadan duruyordu (saldırı yalnızca görüş tabanlı Chasing'de yapılır). Çözüm: `AParanormalCharacter`'a `UAIPerceptionStimuliSourceComponent` eklendi (oyuncu kendini sight kaynağı olarak AÇIKÇA kaydeder; motorun "tüm pawn'lar otomatik kaynak" varsayımına güven kalktı) + `ACreatureAIController::BeginPlay`'deki ConfigureSense sonrası `RequestStimuliListenerUpdate()` çağrısı eklendi. Editörde test edildi: görüş + kovalama + saldırı çalışıyor.
+- **Possession yalancı-başarı bug'ı:** `UPossessableComponent::ServerStartPossession`, yaratık `IsPossessing()`/`IsBanished()` olduğunda `EnterPossession` sessizce reddettiği halde `true` dönüyordu (eşya sahipsiz "possessed" kalıyordu). Artık bu durumlar başta kontrol edilip `false` döner.
+- **GEÇİCİ TEŞHİS mesajları eklendi (sonra silinecek):** ekran mesajlarıyla görüş/işitme/saldırı/possession akışının her adımı görünür: `[AI] GORUS/SES`, `[Yaratik] SALDIRI/GIZLENDI/EnterPossession REDDEDILDI`, `[Possession] BASLADI/RED/ADAY YOK (nedenli envanter)/TEMAS HASARI`. Editör kurulum turu bitince temizlenecek.
+
+**Editörde yapılan + öğrenilen (kullanıcı, test edildi ✅):**
+- **SAHNEDE MÜKERRER YARATIK TUZAĞI:** sahnede 2 BP_Creature instance'ı vardı; P debug tuşu index-0'daki (görünmeyen) yaratığı possessliyordu, kullanıcı diğerine bakıyordu — "possession çalışmıyor" sanılıyordu. Fazla instance silinince possession düzgün çalıştı. ⚠ Asset düzeyinde de mükerrerlik sürüyor: `BP_Creature`/`BP_DestructibleProp` hem `Content/Blueprints/` hem `anlık/` altında — canlı olanlar `anlık/` altındakiler; kökündekiler temizlenmeli.
+- **P debug tuşu** `MyParanormalCharacter`'da kuruldu: P → Switch Has Authority → Get All Actors(BP_Creature)[0] → `FindNearestPossessable(Seeker=yaratık, R=2000)` → `ServerStartPossession(Possessor=yaratık)`. GEÇİCİ — AI arkadaşının lane'i kalıcı tetiklemeyi yapacak.
+- **Possession UÇTAN UCA TEST EDİLDİ:** kepçe (BP_Scoop + PossessableComponent) ile — yaratık gizlenme, eşya uçup oyuncuya dalma, temas hasarı (15, yaratık saldırısı olarak) çalışıyor.
+
+**Editörde bekleyen (sıralı yapılacaklar — bir sonraki oturum buradan devam):**
+1. **Mükerrer asset temizliği:** `Content/Blueprints/` KÖKÜNDEKİ eski `BP_Creature`/`BP_DestructibleProp`'u sil (canlılar `anlık/` altında; silmeden Reference Viewer'a bak). Sahneye yanlışlıkla iki yaratık koymamaya dikkat — possession debug'ı index-0'ı seçer.
+2. **BP_Bottle:** `Deal Contact Damage` KAPALI doğrula + `Break On Impact` AÇIK (`BreakImpactSpeed`≈250). Test: üstünden geç=hasarsız, fırlat=kırılır.
+3. **MyThrowableItem (bıçak):** `Deal Contact Damage` AÇIK (`ContactDamage` 5-10) + **MeleeComponent EKLE**. Test: dokunma=az hasar (blade), melee prop'lara da vuruyor, fırlatma+saplanma bozulmadı.
+4. **BP_Pan/BP_Scoop:** MeleeComponent ekle (tava: yüksek hasar/yavaş cooldown).
+5. **BP_TV oluştur** (parent DestructibleProp, `anlık/`): mesh MİRAS StaticMeshComp'a (`prop_tuplu_tv_UE5`), **Mobility=Movable**, PhysicsActor, PossessableComponent, MaxHealth/PropDisplayName/PenaltyCost. Testler: possession + **kaçış** (TV possessed'ken kır → yaratık uzakta belirir; hiç test edilmedi) + **süre dolumu** (TV konumunda belirir) + fatura cezası.
+6. **BP_ExtractionZone faz testi:** Preparing→(bin-in)→InProgress→(ritüel 3/3)→Extraction→(bin)→Completed+fatura. Çok oyunculuda "tüm yaşayanlar binince" kuralı.
+7. **BP_RitualBindZone oluştur** + test: bölgedeki yaratık + RitualItem tag'li eşyayla E → süresiz stun; yanlış eşya → OnBindRejected; Empowered'da da çalışır.
+8. Tur bitince: **GEÇİCİ TEŞHİS ekran mesajları koddan silinecek** (AI'a söyle, tek derleme) + fatura/görev listesi UI'ları (WBP) + possession tetiklemenin AI lane'ine devri.
 
 ---
 

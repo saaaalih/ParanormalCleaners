@@ -10,6 +10,7 @@ class UCameraComponent;
 class AInteractableItem;
 class UInputMappingContext;
 class UInputAction;
+class UAIPerceptionStimuliSourceComponent;
 struct FInputActionValue;
 
 UCLASS()
@@ -41,6 +42,11 @@ public:
 	// TryPickup/Throw/Melee trace'leri bu kameradan atıldığı için nişan hissi birebir doğrudur.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera", meta = (AllowPrivateAccess = "true"))
 	UCameraComponent* CameraComp;
+
+	// Yaratığın GÖRÜŞ algısına kayıt: motorun "tüm pawn'lar otomatik görüş kaynağıdır" varsayımına
+	// güvenmek yerine açık kayıt — sürüm değişimlerinde (5.7→5.8) görüşün sessizce kopmasını önler.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI", meta = (AllowPrivateAccess = "true"))
+	UAIPerceptionStimuliSourceComponent* StimuliSourceComp;
 
 	// --- INPUT ---
 

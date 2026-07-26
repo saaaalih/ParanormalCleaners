@@ -18,6 +18,8 @@
 #include "HealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Perception/AIPerceptionStimuliSourceComponent.h"
+#include "Perception/AISense_Sight.h"
 
 // Sets default values
 AParanormalCharacter::AParanormalCharacter()
@@ -38,6 +40,12 @@ AParanormalCharacter::AParanormalCharacter()
 	// Can/hasar/ölüm bu component'te toplandı (bkz. UHealthComponent). MaxHealth'i ayarlamak
 	// için BP'de Components > HealthComp > Details.
 	HealthComp = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComp"));
+
+	// Yaratığın görüş algısına AÇIK kayıt (bkz. header'daki açıklama): pawn otomatik kayıt
+	// varsayımına güvenilmez, oyuncu kendini sight kaynağı olarak bildirir.
+	StimuliSourceComp = CreateDefaultSubobject<UAIPerceptionStimuliSourceComponent>(TEXT("StimuliSourceComp"));
+	StimuliSourceComp->RegisterForSense(UAISense_Sight::StaticClass());
+	StimuliSourceComp->RegisterWithPerceptionSystem();
 
 	// Initialize properties
 	CurrentItem = nullptr;

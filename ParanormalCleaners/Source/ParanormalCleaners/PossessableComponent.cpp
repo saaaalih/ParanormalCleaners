@@ -14,6 +14,7 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
+#include "Engine/Engine.h"
 
 UPossessableComponent::UPossessableComponent()
 {
@@ -103,6 +104,22 @@ bool UPossessableComponent::ServerStartPossession(AParanormalCreature* Possessor
 	AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority() || !Possessor || !CanBePossessed())
 	{
+		// GEÇİCİ TEŞHİS: red nedeni ekranda görünsün (possession akışı doğrulanınca silinecek)
+		if (GEngine)
+		{
+			const TCHAR* Reason = !Owner ? TEXT("owner yok") : !Owner->HasAuthority() ? TEXT("yetki yok (client)") : !Possessor ? TEXT("Possessor pini BOS") : TEXT("esya uygun degil (CanBePossessed=false)");
+			GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, FString::Printf(TEXT("[Possession] RED: %s"), Reason));
+		}
+		return false;
+	}
+
+	// Yaratık zaten bir eşyanın içindeyse veya def edildiyse EnterPossession sessizce reddeder;
+	// o durumda eşyayı "possessed" işaretleyip true dönmek YALANCI BAŞARI olurdu (eşya sahipsiz
+	// uçar, çağıran taraf da başladı sanırdı). Reddi burada, durum değiştirilmeden önce yakala.
+	if (Possessor->IsPossessing() || Possessor->IsBanished())
+	{
+		// GEÇİCİ TEŞHİS
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, FString::Printf(TEXT("[Possession] RED: yaratik %s"), Possessor->IsPossessing() ? TEXT("zaten bir esyanin icinde") : TEXT("def edilmis")));
 		return false;
 	}
 
@@ -112,6 +129,14 @@ bool UPossessableComponent::ServerStartPossession(AParanormalCreature* Possessor
 
 	// Yaratık gövdesini eşyanın İÇİNE al: gizlenir, AI durur ("bir anda yaratık kayboldu")
 	Possessor->EnterPossession(Owner->GetActorLocation());
+
+	// GEÇİCİ TEŞHİS: neyin posseslendiği + fizik gövdesinin durumu ekranda görünsün
+	if (GEngine)
+	{
+		UPrimitiveComponent* DebugPrim = GetOwnerPrimitive();
+		const TCHAR* PhysInfo = !DebugPrim ? TEXT("ROOT PRIMITIVE YOK (fizik calismaz!)") : DebugPrim->Mobility != EComponentMobility::Movable ? TEXT("MOBILITY MOVABLE DEGIL (ucamaz!)") : TEXT("fizik OK");
+		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Cyan, FString::Printf(TEXT("[Possession] BASLADI: %s / yaratik: %s / %s"), *Owner->GetName(), *Possessor->GetName(), PhysInfo));
+	}
 
 	// Eşya fiziğini canlandır + hareketini replike et ki tüm client'lar uçuşu görsün.
 	// Elde tutuluyorken CanBePossessed zaten engelledi, o yüzden burada eşya serbest kabul edilir.
@@ -264,6 +289,10 @@ void UPossessableComponent::OnOwnerHit(UPrimitiveComponent* HitComponent, AActor
 	// Instigator = yaratığın controller'ı: bu "yaratık saldırısı"dır, dost ateşi DEĞİL
 	// (oyuncu HandleDamagedForLedger yalnızca vuran PlayerController ise FF sayar).
 	AController* CreatureController = PossessingCreature ? PossessingCreature->GetController() : nullptr;
+
+	// GEÇİCİ TEŞHİS: possessed eşyanın temas hasarı ekranda görünsün (doğrulanınca silinecek)
+	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Orange, FString::Printf(TEXT("[Possession] TEMAS HASARI: %s -> %.0f hasar (%s)"), *OtherActor->GetName(), ContactDamage, *Owner->GetName()));
+
 	UGameplayStatics::ApplyDamage(OtherActor, ContactDamage, CreatureController, Owner, UDamageType::StaticClass());
 }
 
@@ -321,6 +350,9 @@ UPossessableComponent* UPossessableComponent::FindNearestPossessable(AActor* See
 	float BestDistSq = Radius * Radius;
 	const FVector Origin = Seeker->GetActorLocation();
 
+	// GEÇİCİ TEŞHİS sayaçları: aday bulunamayınca NEDENİ ekrana yazılır (doğrulanınca silinecek)
+	int32 NumWithComp = 0, NumNotEligible = 0, NumOutOfRange = 0;
+
 	for (TActorIterator<AActor> It(Seeker->GetWorld()); It; ++It)
 	{
 		AActor* Candidate = *It;
@@ -330,8 +362,15 @@ UPossessableComponent* UPossessableComponent::FindNearestPossessable(AActor* See
 		}
 
 		UPossessableComponent* Comp = Candidate->FindComponentByClass<UPossessableComponent>();
-		if (!Comp || !Comp->CanBePossessed())
+		if (!Comp)
 		{
+			continue;
+		}
+		++NumWithComp;
+
+		if (!Comp->CanBePossessed())
+		{
+			++NumNotEligible;
 			continue;
 		}
 
@@ -341,6 +380,18 @@ UPossessableComponent* UPossessableComponent::FindNearestPossessable(AActor* See
 			BestDistSq = DistSq;
 			Best = Comp;
 		}
+		else
+		{
+			++NumOutOfRange;
+		}
+	}
+
+	// GEÇİCİ TEŞHİS: sessiz başarısızlık kalmasın — aday yoksa dünya envanteri ekrana yazılır
+	if (!Best && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::Red, FString::Printf(
+			TEXT("[Possession] ADAY YOK: dunyada possessable=%d (uygun degil=%d, menzil disi=%d) / arayan=%s / yaricap=%.0f"),
+			NumWithComp, NumNotEligible, NumOutOfRange, *Seeker->GetName(), Radius));
 	}
 
 	return Best;

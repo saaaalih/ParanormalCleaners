@@ -14,6 +14,7 @@
 #include "AIController.h"
 #include "NavigationSystem.h"
 #include "TimerManager.h"
+#include "Engine/Engine.h"
 
 AParanormalCreature::AParanormalCreature()
 {
@@ -218,6 +219,8 @@ void AParanormalCreature::EnterPossession(const FVector& VesselLocation)
 	// Zaten bir eşyanın içindeyse veya def edildiyse yeni possession başlamaz
 	if (!HasAuthority() || bIsPossessing || IsBanished())
 	{
+		// GEÇİCİ TEŞHİS: sessiz red kalmasın (doğrulanınca silinecek)
+		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, FString::Printf(TEXT("[Yaratik] EnterPossession REDDEDILDI: %s (possessing=%d banished=%d)"), *GetName(), bIsPossessing ? 1 : 0, IsBanished() ? 1 : 0));
 		return;
 	}
 
@@ -232,6 +235,15 @@ void AParanormalCreature::EnterPossession(const FVector& VesselLocation)
 	// Sunucu (listen host) OnRep almaz; gizlenme görsellerini + kancayı elle uygula
 	ApplyPossessionVisuals(true);
 	OnEnterPossession();
+
+	// GEÇİCİ TEŞHİS: hangi yaratık gizlendi + sahnede toplam kaç yaratık var (çoklu yaratık
+	// karışıklığını yakalamak için; doğrulanınca silinecek)
+	if (GEngine)
+	{
+		TArray<AActor*> AllCreatures;
+		UGameplayStatics::GetAllActorsOfClass(this, AParanormalCreature::StaticClass(), AllCreatures);
+		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::Cyan, FString::Printf(TEXT("[Yaratik] GIZLENDI: %s / sahnedeki toplam yaratik: %d / gizli mi: %d"), *GetName(), AllCreatures.Num(), IsHidden() ? 1 : 0));
+	}
 }
 
 void AParanormalCreature::ExitPossession(const FVector& VesselLocation, bool bEscape)
@@ -356,6 +368,9 @@ bool AParanormalCreature::PerformAttack(AActor* Target)
 	}
 
 	LastAttackTime = GetWorld()->GetTimeSeconds();
+
+	// GEÇİCİ TEŞHİS: saldırının gerçekten uygulandığı ekranda görünsün (doğrulanınca silinecek)
+	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Orange, FString::Printf(TEXT("[Yaratik] SALDIRI: %s -> %.0f hasar"), *Target->GetName(), AttackDamage));
 
 	UGameplayStatics::ApplyDamage(Target, AttackDamage, GetController(), this, UDamageType::StaticClass());
 

@@ -2,7 +2,7 @@
 
 > Projenin gezinme haritası: hangi dosya nerede, ne işe yarar, neyle konuşur.
 > Mimarinin DERİN anlatımı `PROJECT_HANDOFF.md`'de; burası TERSE hızlı-başvuru indeksidir.
-> Son güncelleme: 2026-07-23 (possession/ele geçirme altyapısı: UPossessableComponent + yaratık tarafı)
+> Son güncelleme: 2026-07-26 (görüş algısı 5.8 düzeltmesi: karakter sight-kaynağı kaydı + possession yalancı-başarı düzeltmesi + geçici teşhis mesajları)
 
 Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · UE 5.8
 
@@ -13,7 +13,7 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 ### Oyuncu
 | Dosya | Satır | Görev |
 |---|---|---|
-| `ParanormalCharacter.h/.cpp` | 256 / 626 | Gerçek FPS karakter: pickup/throw/use/melee/drop (Server RPC), sprint/crouch, ServerInteract (IInteractable), gürültü kancaları, ölüm/respawn, dost ateşi tespiti |
+| `ParanormalCharacter.h/.cpp` | — | Gerçek FPS karakter: pickup/throw/use/melee/drop (Server RPC), sprint/crouch, ServerInteract (IInteractable), gürültü kancaları, ölüm/respawn, dost ateşi tespiti, **sight-kaynağı kaydı** (`StimuliSourceComp` — 5.8'de görüşün kopmaması için açık kayıt) |
 
 ### Etkileşim & Eşyalar
 | Dosya | Satır | Görev |
@@ -23,7 +23,7 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 | `UsableItem.h/.cpp` | 39 / 40 | Aç/kapa eşya (el feneri/radyo): `bIsActive`, `ToggleUse` |
 | `ThrowableComponent.h/.cpp` | — | Fırlatma davranışı component'i: impuls, spin/tumble, bölgesel bıçak hasarı, saplanma, Niagara iz, çarpma gürültüsü, **temas hasarı** (hız ayrımı), **kırılma** (`bBreakOnImpact`/`OnBreak`), **`SetSuspended`** (possession sırasında sus) |
 | `MeleeComponent.h/.cpp` | 46 / 71 | Yakın dövüş component'i: sphere trace (Pawn+WorldDynamic+PhysicsBody), cooldown, hasar, `OnSwingHit` kancası |
-| `PossessableComponent.h/.cpp` | — | **[YENİ]** Ele geçirilebilir davranışı: yaratık eşyayı possesler, eşya fizikle oyuncuya savrulur (lunge) + temas hasarı + gürültü; `CanBePossessed`/`ServerStartPossession`/`FindNearestPossessable` (AI sözleşmesi); kap yok olunca yaratık kaçar |
+| `PossessableComponent.h/.cpp` | — | Ele geçirilebilir davranışı: yaratık eşyayı possesler, eşya fizikle oyuncuya savrulur (lunge) + temas hasarı + gürültü; `CanBePossessed`/`ServerStartPossession`/`FindNearestPossessable` (AI sözleşmesi); kap yok olunca yaratık kaçar. **2026-07-26:** yaratık zaten possessing/banished ise `ServerStartPossession` artık dürüstçe `false` döner; ⚠ geçici teşhis ekran mesajları içeriyor |
 
 ### Çevre & Ritüel
 | Dosya | Satır | Görev |
@@ -37,7 +37,7 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 | Dosya | Satır | Görev |
 |---|---|---|
 | `ParanormalCreature.h/.cpp` | — | Yaratık gövdesi: can, saldırı, ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, **possession** (`EnterPossession`/`ExitPossession`/`IsPossessing`), def olma/ödül |
-| `CreatureAIController.h/.cpp` | 136 / 308 | Beyin: FSM (Wandering/Chasing/Investigating), görüş+işitme algısı, **stun duraklatma**, **possession duraklatma**, **algı UPROPERTY'leri** |
+| `CreatureAIController.h/.cpp` | — | Beyin: FSM (Wandering/Chasing/Investigating), görüş+işitme algısı, stun duraklatma, possession duraklatma, algı UPROPERTY'leri. **2026-07-26:** BeginPlay yeniden-config sonrası `RequestStimuliListenerUpdate()` (5.8 görüş düzeltmesinin parçası); ⚠ geçici teşhis ekran mesajları içeriyor |
 
 ### Can Sistemi (ortak)
 | Dosya | Satır | Görev |
@@ -148,6 +148,7 @@ Kod tamam, editör kurulumu bekleyen: BP_ExtractionZone yerleştir+ayarla, BP_Ri
 ## 6. İşaretler / Uyarılar
 
 - ⚠ **`MyExtractionZone.h/.cpp` (AMyExtractionZone):** `AExtractionZone`'dan türetilmiş TAMAMEN BOŞ C++ alt sınıfı. Muhtemelen Blueprint yapmak isterken yanlışlıkla C++ sınıfı olarak oluşturuldu. Gereksiz — BP için gerekmez. Silinebilir (editör kapalıyken sil + proje dosyalarını yeniden üret) ya da yok sayılabilir. `BP_ExtractionZone` zaten doğru şekilde `AExtractionZone`'dan yapılmış.
-- 🔁 **Yinelenen BP'ler:** `BP_DestructibleProp` ve `BP_Creature` hem `Content/Blueprints/` hem `Content/Blueprints/anlık/` altında görünüyor — hangisinin canlı olduğunu netleştir, birini temizle.
+- 🔁 **Yinelenen BP'ler (CANLI SORUN ÇIKARDI):** `BP_DestructibleProp` ve `BP_Creature` hem `Content/Blueprints/` hem `Content/Blueprints/anlık/` altında. **Canlı olanlar `anlık/` altındakiler** — kökündekileri sil (önce Reference Viewer'a bak). 2026-07-26'da sahnedeki 2. yaratık instance'ı possession'ı "çalışmıyor" gösterdi (debug index-0'ı possessliyordu, kullanıcı diğerine bakıyordu).
+- 🖥 **Geçici teşhis mesajları:** `CreatureAIController`/`ParanormalCreature`/`PossessableComponent`'te `GEÇİCİ TEŞHİS` yorumlu ekran mesajları var (görüş/saldırı/possession akışını anlatır). Editör kurulum turu bitince topluca silinecek — `GEÇİCİ TEŞHİS` diye ara.
 - 🧹 **.gitignore yok:** repo `Binaries/Intermediate/Saved/DerivedDataCache` klasörlerini takip ediyor (UE 5.8 geçişi öncesi temizlenmeli).
 - 📦 **Content:** 322 uasset'in çoğu şablon/starter (Mannequins, FirstPerson, Pistol/Rifle animasyonları) — oyuna özel varlıklar `Content/Blueprints/` altında yoğunlaşıyor.
