@@ -4,6 +4,8 @@
 #include "CreatureAIController.h"
 #include "ParanormalCreature.h"
 #include "ParanormalCharacter.h"
+#include "PossessableComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "Perception/AISenseConfig_Hearing.h"
@@ -12,6 +14,11 @@
 #include "Navigation/PathFollowingComponent.h"
 #include "NavigationSystem.h"
 #include "Engine/Engine.h"
+
+// Boş/başarısız possession denemesinden sonra yeniden denemeden önce beklenen süre (sn).
+// Kısa tutulur: sprint ayak sesi 0.7sn'de bir gelir; her ses olayında zar atılırsa PossessChance
+// fiilen %100'e yaklaşır — retry bekleme bu spam'i keser (tunable yapmaya değmeyecek iç detay).
+static constexpr float PossessRetryDelay = 5.f;
 
 ACreatureAIController::ACreatureAIController()
 {
@@ -29,12 +36,28 @@ ACreatureAIController::ACreatureAIController()
 	LoseSightRadius = 1800.f;
 	PeripheralVisionAngle = 75.f;
 
+	// Taktik possession (pusu): varsayılan KAPALI — possession'lı yaratık profili BP'de açar
+	bUsePossessionTactic = false;
+	PossessSearchRadius = 2000.f;
+	PossessCooldown = 45.f;
+	PossessChance = 0.35f;
+
+	// Kaçış (Weakened huyu): varsayılan KAPALI — korkak profil BP'de açar
+	bFleeWhenWeakened = false;
+	FleeTriggerRange = 900.f;
+	FleeDistance = 2500.f;
+
 	State = ECreatureAIState::Wandering;
 	Creature = nullptr;
 	TargetPlayer = nullptr;
 	LostSightTime = 0.f;
 	NextWanderTime = 0.f;
 	InvestigateStartTime = 0.f;
+
+	LastNoiseLocation = FVector::ZeroVector;
+	bHasNoiseMemory = false;
+	NextPossessAllowedTime = 0.f;
+	bWasPossessingLastTick = false;
 
 	// Görüş algısı tamamen C++'ta kurulur; tasarımcının BP'de perception ayarlamasına gerek yok.
 	// Değerler cartoony korku dengesi için başlangıç tahmini — oynanış testinde ayarlanacak.
@@ -122,7 +145,33 @@ void ACreatureAIController::Tick(float DeltaTime)
 	// gelir ve State korunduğu için kaldığı yerden devam eder.
 	if (Creature->IsPossessing())
 	{
+		bWasPossessingLastTick = true;
 		return;
+	}
+
+	// Possession az önce bitti (normal süre bitişi VEYA kap kırılıp kaçış): bayat hafızayı temizle
+	if (bWasPossessingLastTick)
+	{
+		bWasPossessingLastTick = false;
+		HandlePossessionJustEnded();
+	}
+
+	// --- ÖNCELİK SEÇİCİ (davranış ağacının kökü) ---
+	// 1. dal: KAÇIŞ — savaş dahil her şeyi ezer. Koşul her Tick yeniden değerlendirilir:
+	// Weakened'a düşen yaratık kovalamanın ortasında bile kaçışa döner; tehdit uzaklaşınca
+	// (histerezisli) kaçış düşer ve Wandering'e dönülür. 2-5. dallar (savaş/pusu/araştırma/
+	// dolaşma) mevcut State + algı olayları üzerinden switch'te akar.
+	if (ShouldFlee())
+	{
+		if (State != ECreatureAIState::Fleeing)
+		{
+			StartFleeing();
+		}
+	}
+	else if (State == ECreatureAIState::Fleeing)
+	{
+		// Kaçış koşulu düştü (tehdit uzaklaştı / durum değişti): dolaşmaya dön
+		ClearTarget();
 	}
 
 	switch (State)
@@ -135,6 +184,9 @@ void ACreatureAIController::Tick(float DeltaTime)
 		break;
 	case ECreatureAIState::Investigating:
 		TickInvestigating();
+		break;
+	case ECreatureAIState::Fleeing:
+		TickFleeing();
 		break;
 	default:
 		break;
@@ -214,8 +266,9 @@ void ACreatureAIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus
 	// --- İŞİTME: gürültü motorundan gelen ses olayları ---
 	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>())
 	{
-		// Görüş her zaman sesten önceliklidir: kovalarken duyulan seslerle dikkat dağılmaz
-		if (!Stimulus.WasSuccessfullySensed() || State == ECreatureAIState::Chasing)
+		// Görüş her zaman sesten önceliklidir: kovalarken duyulan seslerle dikkat dağılmaz.
+		// Kaçarken de sese dönülmez — kaçış dalı ağacın en öncelikli dalıdır.
+		if (!Stimulus.WasSuccessfullySensed() || State == ECreatureAIState::Chasing || State == ECreatureAIState::Fleeing)
 		{
 			return;
 		}
@@ -251,6 +304,19 @@ void ACreatureAIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus
 
 void ACreatureAIController::StartInvestigating(const FVector& NoiseLocation)
 {
+	// Ses hafızasına yaz ("blackboard"): araştırma dalı bu konuma gider, bitişte temizlenir
+	LastNoiseLocation = NoiseLocation;
+	bHasNoiseMemory = true;
+
+	// PUSU DALI (taktik possession): "sesi DUYDU ama henüz GÖRMEDİ" anı tam da budur.
+	// Zar tutarsa (PossessChance, cooldown'a tabi) sese yürümek yerine yakın bir eşyaya girip
+	// bekler — oyuncu gürültü yaptığı yere gelince eşya üstüne savrulur. Başarılıysa FSM bir
+	// sonraki Tick'te IsPossessing kapısıyla kendiliğinden duraklar; buradan devam etmeyiz.
+	if (TryTacticalPossession(/*bIgnoreChance=*/false))
+	{
+		return;
+	}
+
 	State = ECreatureAIState::Investigating;
 	TargetPlayer = nullptr;
 	LostSightTime = 0.f;
@@ -276,6 +342,9 @@ void ACreatureAIController::TickInvestigating()
 
 	if (bArrivedOrFailed || bTimedOut)
 	{
+		// Ses hafızası tüketildi: konuma varıldı/ulaşılamadı, artık bayat
+		bHasNoiseMemory = false;
+
 		ClearTarget();
 
 		// Ses noktasında hemen yeni yürüyüşe çıkmasın; kısa bir "etrafına bakınma" molası versin
@@ -297,6 +366,13 @@ void ACreatureAIController::NotifyDamagedBy(APawn* Attacker)
 
 void ACreatureAIController::SetTarget(APawn* NewTarget)
 {
+	// Kaçış savaştan önceliklidir: kaçan yaratık oyuncu görse de VURULSA da (NotifyDamagedBy)
+	// hedeflemeye geçmez, kaçmaya devam eder. Kaçış düşünce (Tick'teki seçici) normal akış döner.
+	if (State == ECreatureAIState::Fleeing)
+	{
+		return;
+	}
+
 	TargetPlayer = NewTarget;
 	LostSightTime = 0.f;
 
@@ -322,4 +398,191 @@ void ACreatureAIController::ClearTarget()
 	{
 		Creature->SetChasing(false);
 	}
+}
+
+// --- KAÇIŞ DALI (Weakened huyu) ---
+
+bool ACreatureAIController::ShouldFlee() const
+{
+	if (!bFleeWhenWeakened || !Creature || Creature->GetCreatureState() != ECreatureState::Weakened)
+	{
+		return false;
+	}
+
+	const AParanormalCharacter* Threat = FindNearestLivingPlayer();
+	if (!Threat)
+	{
+		return false;
+	}
+
+	// Histerezis: kaçış başladıysa tetik menzilinin 1.5 katına çıkana kadar sürer —
+	// sınırda "kaç / kaçma" flip-flop'u olmasın (Sight/LoseSight çiftindeki desen)
+	const float Range = (State == ECreatureAIState::Fleeing) ? FleeTriggerRange * 1.5f : FleeTriggerRange;
+	return FVector::Dist(Creature->GetActorLocation(), Threat->GetActorLocation()) < Range;
+}
+
+void ACreatureAIController::StartFleeing()
+{
+	State = ECreatureAIState::Fleeing;
+	TargetPlayer = nullptr;
+	LostSightTime = 0.f;
+	bHasNoiseMemory = false;
+
+	// Kaçış panik hızıyla: chase hız profili kullanılır ("korkak ama hızlı")
+	Creature->SetChasing(true);
+
+	// GEÇİCİ TEŞHİS (kaçış huyu doğrulanınca silinecek)
+	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 3.f, FColor::Magenta, TEXT("[AI] KACIS: yaratik Weakened + oyuncu yakin -> kaciyor"));
+
+	// Önce saklanmayı dene: yakın bir eşya varsa içine girer ("zayıflayınca TV'ye kaçtı").
+	// Zar atılmaz (çaresizlik anı) ama cooldown geçerlidir. Başarılıysa FSM kapıda duraklar.
+	if (TryTacticalPossession(/*bIgnoreChance=*/true))
+	{
+		return;
+	}
+
+	// Saklanacak eşya yok: süren hareket emrini kes (kovalamadan geliyorsak OYUNCUYA DOĞRU
+	// yürüyor olabiliriz) ve hemen ilk kaçış noktasına koş
+	StopMovement();
+	TickFleeing();
+}
+
+void ACreatureAIController::TickFleeing()
+{
+	// Mevcut kaçış yürüyüşü sürüyorsa yeni nokta seçme
+	if (GetMoveStatus() != EPathFollowingStatus::Idle)
+	{
+		return;
+	}
+
+	const AParanormalCharacter* Threat = FindNearestLivingPlayer();
+	if (!Threat)
+	{
+		// Tehdit kalmadıysa Tick'teki seçici zaten kaçışı düşürecek
+		return;
+	}
+
+	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!NavSys)
+	{
+		return;
+	}
+
+	// FleeDistance yarıçapında rastgele erişilebilir noktalar örnekle, tehdide EN UZAK olana koş.
+	// Yön hesabıyla tek nokta projelemek dar koridorlarda (gemi altı) başarısız olur; örnekleme
+	// her navmesh'te geçerli nokta bulur ve doğal olarak "oyuncudan öteye" seçer.
+	FVector BestPoint = FVector::ZeroVector;
+	float BestDistSq = -1.f;
+	for (int32 i = 0; i < 8; ++i)
+	{
+		FNavLocation Sample;
+		if (NavSys->GetRandomReachablePointInRadius(Creature->GetActorLocation(), FleeDistance, Sample))
+		{
+			const float DistSq = FVector::DistSquared(Sample.Location, Threat->GetActorLocation());
+			if (DistSq > BestDistSq)
+			{
+				BestDistSq = DistSq;
+				BestPoint = Sample.Location;
+			}
+		}
+	}
+
+	if (BestDistSq > 0.f)
+	{
+		MoveToLocation(BestPoint);
+	}
+}
+
+// --- TAKTİK POSSESSION (pusu / saklanma) ---
+
+bool ACreatureAIController::TryTacticalPossession(bool bIgnoreChance)
+{
+	if (!bUsePossessionTactic || !Creature)
+	{
+		return false;
+	}
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now < NextPossessAllowedTime)
+	{
+		return false;
+	}
+
+	// Pusu zarı (kaçış saklanmasında atlanır). Tutmazsa kısa retry: art arda gelen ses olayları
+	// (sprint ayak sesi 0.7sn'de bir) her seferinde zar atıp olasılığı fiilen %100 yapmasın.
+	if (!bIgnoreChance && FMath::FRand() > PossessChance)
+	{
+		NextPossessAllowedTime = Now + PossessRetryDelay;
+		return false;
+	}
+
+	// AI lane sözleşmesi: aday bul -> ele -> başlat (bkz. YARATIK_AI_LANE_REHBERI §4)
+	UPossessableComponent* Candidate = UPossessableComponent::FindNearestPossessable(Creature, PossessSearchRadius);
+	if (!Candidate || !Candidate->CanBePossessed() || !Candidate->ServerStartPossession(Creature))
+	{
+		NextPossessAllowedTime = Now + PossessRetryDelay;
+		return false;
+	}
+
+	// Başarılı: uzun cooldown başlat, süren hareket emrini kes (gövde zaten gizlenip duracak)
+	NextPossessAllowedTime = Now + PossessCooldown;
+	StopMovement();
+
+	// GEÇİCİ TEŞHİS (possession tetikleme doğrulanınca silinecek)
+	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor::Cyan, FString::Printf(TEXT("[AI] PUSU/SAKLANMA: yaratik esyaya girdi (%s)"), *Candidate->GetOwner()->GetName()));
+
+	return true;
+}
+
+void ACreatureAIController::HandlePossessionJustEnded()
+{
+	// Possession sırasında dünya değişti; ses hafızası kesin bayat
+	bHasNoiseMemory = false;
+
+	// Yaratık uzakta belirdiyse (kap kırılıp kaçış) eski hedefe "ışınlanmış gibi" beeline atmasın:
+	// hedef görüş-kaybı yarıçapından uzaksa unut. Yakında belirdiyse (normal süre bitişi) hedef
+	// korunur — eşyanın dibinde bekleyen oyuncuya maddeleşip saldırması istenen dramatik an.
+	if (TargetPlayer && Creature &&
+		FVector::Dist(Creature->GetActorLocation(), TargetPlayer->GetActorLocation()) > LoseSightRadius)
+	{
+		ClearTarget();
+	}
+	else if (State == ECreatureAIState::Investigating)
+	{
+		// Araştırdığı ses noktası da anlamını yitirdi
+		ClearTarget();
+	}
+}
+
+AParanormalCharacter* ACreatureAIController::FindNearestLivingPlayer() const
+{
+	if (!Creature)
+	{
+		return nullptr;
+	}
+
+	TArray<AActor*> Players;
+	UGameplayStatics::GetAllActorsOfClass(this, AParanormalCharacter::StaticClass(), Players);
+
+	AParanormalCharacter* Best = nullptr;
+	float BestDistSq = TNumericLimits<float>::Max();
+	const FVector Origin = Creature->GetActorLocation();
+
+	for (AActor* Actor : Players)
+	{
+		AParanormalCharacter* PlayerChar = Cast<AParanormalCharacter>(Actor);
+		if (!PlayerChar || PlayerChar->IsDead())
+		{
+			continue;
+		}
+
+		const float DistSq = FVector::DistSquared(Origin, Actor->GetActorLocation());
+		if (DistSq < BestDistSq)
+		{
+			BestDistSq = DistSq;
+			Best = PlayerChar;
+		}
+	}
+
+	return Best;
 }

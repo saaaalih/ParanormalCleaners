@@ -23,7 +23,11 @@ enum class ECreatureAIState : uint8
 	Chasing,
 	// Bir GÜRÜLTÜ duydu: sesin geldiği KONUMA gidiyor (oyuncunun kendisine değil — wallhack yok).
 	// Yolda oyuncuyu görürse Chasing'e terfi eder; konuma varıp kimseyi bulamazsa Wandering'e döner.
-	Investigating
+	Investigating,
+	// Weakened + korkak profilli (bFleeWhenWeakened) yaratık oyunculardan kaçıyor; fırsat varsa
+	// bir eşyaya saklanıyor. Davranış ağacının EN öncelikli dalı — savaşı da ezer (görülen
+	// oyuncu hedeflenmez, vurulunca bile kaçmaya devam eder).
+	Fleeing
 };
 
 // Yaratığın BEYNİ: algı (görüş) + durum makinesi + hareket emirleri burada yaşar.
@@ -83,6 +87,45 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Perception")
 	float InvestigateTimeout;
 
+	// --- TAKTİK POSSESSION (pusu / saklanma) ---
+	// P debug tuşunun kalıcı yerine geçen karar mantığı. Karar burada (AI lane), uygulama
+	// UPossessableComponent'te (mimari lane) — sözleşme: FindNearestPossessable -> CanBePossessed
+	// -> ServerStartPossession. Yalnızca sunucuda çalışır; hiçbir alanı replike edilmez.
+
+	// AI possession taktiğini kullansın mı? Varsayılan KAPALI: mevcut sahneler/BP'ler etkilenmez,
+	// possession'lı yaratık profilinde (BP) açılır. Kaçarken eşyaya saklanma da bu bayrağa tabidir.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Possession")
+	bool bUsePossessionTactic;
+
+	// Ele geçirilecek eşya aranırken taranacak yarıçap (cm). P debug tuşu testiyle aynı varsayılan (2000).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Possession")
+	float PossessSearchRadius;
+
+	// İki BAŞARILI possession arasındaki asgari süre (sn) — yaratık eşyadan eşyaya zıplayıp durmasın
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Possession")
+	float PossessCooldown;
+
+	// Pusu olasılığı [0..1]: ses duyup araştırmaya ÇIKARKEN ("duydu ama görmedi" anı) zar atılır;
+	// tutarsa sese yürümek yerine yakın bir eşyaya girip bekler. Kaçış saklanmasında zar atılmaz.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Possession")
+	float PossessChance;
+
+	// --- KAÇIŞ (Weakened huyu — korkak profil) ---
+
+	// Açıksa yaratık Weakened durumdayken oyunculardan kaçar (ritüel sonrası "avcı av oldu" hissi).
+	// Varsayılan KAPALI: mevcut test sahnesi (Weakened + saldırgan) aynen çalışmaya devam eder.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Flee")
+	bool bFleeWhenWeakened;
+
+	// Kaçışı tetikleyen oyuncu yakınlığı (cm). Kaçış başladıktan sonra bunun 1.5 katına çıkana
+	// kadar sürer (görüş Sight/LoseSight çiftindeki gibi sınırda flip-flop olmasın)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Flee")
+	float FleeTriggerRange;
+
+	// Her kaçış adımında nav noktası bu yarıçapta aranır; örnekler arasından tehdide EN UZAK seçilir
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Flee")
+	float FleeDistance;
+
 	// --- API (gövde çağırır) ---
 
 	// Yaratık hasar aldığında gövdenin TakeDamage'i çağırır: saldıran görüş dışında olsa bile hedef olur
@@ -105,6 +148,25 @@ protected:
 	void TickWandering();
 	void TickChasing();
 	void TickInvestigating();
+	void TickFleeing();
+
+	// Kaçış dalının koşulu: Weakened + korkak profil + tehdit menzilde (Fleeing'deyken histerezisli)
+	bool ShouldFlee() const;
+
+	// Kaçışa başla: hedef/ses hafızasını bırak, önce eşyaya saklanmayı dene, olmazsa uzağa koş
+	void StartFleeing();
+
+	// Pusu/saklanma: yakındaki bir eşyayı ele geçirmeyi DENER (cooldown + opsiyonel zar).
+	// Başarılıysa FSM bir sonraki Tick'te IsPossessing kapısıyla kendiliğinden duraklar.
+	// bIgnoreChance: kaçış saklanmasında zar atılmaz (çaresizlik), pusuda atılır.
+	bool TryTacticalPossession(bool bIgnoreChance);
+
+	// Possession bittiği İLK Tick'te çağrılır: bayat hedef/ses hafızasını temizler (yaratık uzakta
+	// belirdiyse eski hedefe ışınlanmış gibi beeline atmasın)
+	void HandlePossessionJustEnded();
+
+	// Menzil sınırı olmadan en yakın YAŞAYAN oyuncu (kaçış tehdidi ölçümü); yoksa null
+	class AParanormalCharacter* FindNearestLivingPlayer() const;
 
 	// Hedef hâlâ geçerli mi (yaşıyor, bağlı, banish olmamış)?
 	bool IsTargetValid() const;
@@ -133,4 +195,17 @@ protected:
 
 	// Araştırmanın başladığı an; InvestigateTimeout ile karşılaştırılır
 	float InvestigateStartTime;
+
+	// --- HAFIZA ("blackboard" karşılığı — yalnız sunucu; ileride StateTree'ye birebir taşınır) ---
+
+	// Duyulan son gürültünün konumu (Investigating dalı okur; TickInvestigating bitişte temizler)
+	FVector LastNoiseLocation;
+	bool bHasNoiseMemory;
+
+	// Bir sonraki possession denemesine izin verilen zaman: başarıda PossessCooldown, boş/başarısız
+	// denemede kısa retry beklenir (art arda gelen ayak sesleri zar spam'ine dönmesin)
+	float NextPossessAllowedTime;
+
+	// Possession'ın bittiği Tick'i yakalamak için (bkz. HandlePossessionJustEnded)
+	bool bWasPossessingLastTick;
 };

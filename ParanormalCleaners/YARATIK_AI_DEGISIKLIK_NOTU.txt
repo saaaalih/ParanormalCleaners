@@ -1,0 +1,157 @@
+================================================================================
+YARATIK AI DEGISIKLIK NOTU — 2026-07-31
+Yazan: Yaratik AI lane'i (Arkadas 2 / Fuat) — AI oturumuyla birlikte
+Kime: Arkadas 1 (harita/cevre lane'i) + ekibin geri kalani
+================================================================================
+
+Bu oturumda yaratigin beynine (CreatureAIController) "davranis agaci" mantigi
+eklendi. SADECE 2 dosya degisti, ikisi de AI lane'inin kendi dosyasi:
+
+  DEGISEN DOSYALAR:
+  - Source/ParanormalCleaners/CreatureAIController.h
+  - Source/ParanormalCleaners/CreatureAIController.cpp
+
+  DEGISMEYEN (senin kontratlarin guvende):
+  - IInteractable, ADestructibleProp, UHealthComponent  -> DOKUNULMADI
+  - AParanormalCreature (govde), UPossessableComponent  -> DOKUNULMADI
+  - Gorev/fatura/gurultu/karakter sistemleri            -> DOKUNULMADI
+
+Yani senin harita/cevre tarafinda hicbir sey kirilmadi; mevcut sahneler ve
+BP'ler AYNEN calisir (yeni ozellikler varsayilan KAPALI geliyor, asagida).
+
+--------------------------------------------------------------------------------
+1. NE EKLENDI? (ozet, teknik detay istemeyenler icin)
+--------------------------------------------------------------------------------
+
+Yaratigin karar mantigi artik su oncelik sirasiyla calisiyor (ustteki alttakini
+her zaman ezer):
+
+  KAPILAR : def edildiyse DUR / stunluysa BEKLE / esyanin icindeyse BEKLE
+  1. KACIS   : Zayiflamis (Weakened) + korkak profilli yaratik oyuncudan kacar;
+               firsat varsa bir esyanin icine SAKLANIR. (YENI)
+  2. SAVAS   : Gordugu oyuncuyu kovalar, menzilde vurur. (eskisi gibi)
+  3. PUSU    : Ses duyup arastirmaya cikarken sans tutarsa sese yurumek yerine
+               yakindaki bir esyaya girer — oyuncu gelince esya ustune ucar. (YENI)
+  4. ARASTIR : Duydugu sesin konumuna gider. (eskisi gibi)
+  5. DOLAS   : Rastgele dolanir. (eskisi gibi)
+
+Ayrica: P debug tusunun yaptigi isi (possession baslatma) artik yaratigin
+kendisi karar veriyor. P tusu MyParanormalCharacter BP'sinde hala duruyor,
+test icin kalabilir; kalici cozum bu koddur (BP'deki P node'u ileride silinecek).
+
+--------------------------------------------------------------------------------
+2. YENI AYARLAR (hepsi BP_Creature'un AI Controller'inda, yaratik basina)
+--------------------------------------------------------------------------------
+
+Ayarlarin yeri: BP_Creature > Class Defaults degil! Bunlar CONTROLLER'da:
+Content'te ACreatureAIController'dan turetilmis BP yoksa degerler C++
+varsayilaninda kalir; profil yapmak icin BP_Creature kopyasina ozel bir
+controller BP'si atanir (asagida bolum 4'te tarif var).
+
+  [AI|Possession] kategorisi:
+  - bUsePossessionTactic  (vars. KAPALI) : AI possession kullansin mi?
+                          ACILMAZSA yaratik esyalara HIC girmez (eski davranis).
+  - PossessSearchRadius   (vars. 2000)   : esya arama yaricapi (cm)
+  - PossessCooldown       (vars. 45sn)   : iki possession arasi bekleme
+  - PossessChance         (vars. 0.35)   : ses duyunca pusu kurma olasiligi
+
+  [AI|Flee] kategorisi:
+  - bFleeWhenWeakened     (vars. KAPALI) : Weakened'ken kacsin mi (korkak profil)?
+  - FleeTriggerRange      (vars. 900)    : oyuncu bu kadar yaklasinca kacar (cm)
+  - FleeDistance          (vars. 2500)   : her kacis adiminin menzili (cm)
+
+ONEMLI: Iki bayrak da varsayilan KAPALI oldugu icin mevcut test sahnesinde
+davranis DEGISMEDI. Yeni davranislari gormek icin bayraklari acmak gerekiyor.
+
+--------------------------------------------------------------------------------
+3. HARITA LANE'INI (SENI) ILGILENDIREN KISIM
+--------------------------------------------------------------------------------
+
+a) POSSESSABLE ESYALAR: Yaratigin pusu kurabilmesi icin sahnede
+   PossessableComponent'li esya olmasi lazim (TV, sise, kepce, sandalye...).
+   Esya yerlestirirken bilinen kurallar gecerli (degismedi):
+   - Mesh Mobility = MOVABLE olmali (yoksa esya ucamaz, sessizce calismaz)
+   - Collision profili PhysicsActor onerilir
+   - Component'teki bCanBePossessed kutusuyla instance bazinda kapatabilirsin
+     (ornegin "bu TV ucmasin" dersen).
+
+b) NAVMESH: Kacis dali rastgele nav noktalari ornekliyor. Haritada NavMesh
+   kapsama alani dar olursa yaratik kacacak yer bulamaz ve oldugu yerde
+   kalir (hata degil, davranis sinirlanir). Odalarin NavMesh'le kapli
+   olmasi yeterli — ekstra is yok.
+
+c) ESYA YERLESIMI = OYUN TASARIMI: Artik "oyuncunun gurultu yaptigi yerlere
+   yakin possessable esya koymak" bilincli bir korku tasarim araci. Ritel
+   yuvasi (kazan) cevresine possessable esya koyarsan, ritual MAX gurultu
+   yaydigi icin yaratik oraya pusu kurabilir — istersen kullan, istemezsen
+   o bolgedeki esyalarin bCanBePossessed'ini kapat.
+
+d) SENIN SISTEMLERINLE ETKILESIM (degisiklik yok, bilgi):
+   - Possessed esya oyuncuya carpinca hasar "yaratik saldirisi" sayilir,
+     dost atesi FATURASINA GIRMEZ (eskiden beri boyle, bozulmadi).
+   - Yaratik kacarken/pusudayken prop kirilmasi, fatura, gurultu sistemleri
+     aynen calisir.
+
+--------------------------------------------------------------------------------
+4. YARATIK PROFILLERI NASIL KURULUR? (editor isi — henuz yapilmadi)
+--------------------------------------------------------------------------------
+
+Ayni C++ ile farkli huylu yaratiklar SADECE BP degeriyle yapilir:
+
+  1. Content/Blueprints/anlik/ altinda ACreatureAIController'dan yeni BP turet
+     (orn. BPC_KutuphaneYaratigiAI).
+  2. Class Defaults'ta degerleri ayarla:
+     KUTUPHANE YARATIGI (kor ama keskin kulakli + pusucu + korkak):
+       SightRadius 500 / LoseSightRadius 700 / HearingRange 4000
+       bUsePossessionTactic ACIK, bFleeWhenWeakened ACIK
+     GEMI YARATIGI (normal gorus, hasar almaz ama stunlanir):
+       gorus varsayilanlari + bUsePossessionTactic KAPALI
+       (yaratik instance'inda InitialCreatureState = Empowered)
+  3. BP_Creature kopyasinin Class Defaults > AI Controller Class alanina
+     bu controller BP'sini sec.
+
+--------------------------------------------------------------------------------
+5. TEST NASIL YAPILIR? (PIE, 2 oyunculu "Play As Listen Server" onerilir)
+--------------------------------------------------------------------------------
+
+ON KOSUL: BP_Creature'un controller'inda (veya turetilmis controller BP'sinde)
+bUsePossessionTactic ve/veya bFleeWhenWeakened AC. Sahnede TEK yaratik olsun
+(cift yaratik tuzagi — 2026-07-26'da yasandi).
+
+  PUSU TESTI: Sahneye possessable esya koy. Yaratik seni GORMEDEN yakininda
+  kos (sprint gurultusu). Ekranda "[AI] SES duyuldu" mesajindan sonra bazen
+  "[AI] PUSU/SAKLANMA: yaratik esyaya girdi" gelir ve yaratik kaybolur, esya
+  ucmaya baslar. Zar %35 oldugu icin ilk seste olmayabilir — birkac dene.
+
+  KACIS TESTI: bFleeWhenWeakened acikken yaratigi Weakened yap (test
+  sahnesinde zaten Weakened dogar) ve yanina yuru. "[AI] KACIS" mesajiyla
+  birlikte senden uzaga kosar; yakin possessable varsa icine saklanir.
+  Uzaklasinca sakinlesir, cok yaklasirsan yine kacar.
+
+  REGRESYON: Bayraklar KAPALIYKEN eski davranisin aynen surdugunu dogrula
+  (gorunce kovalar, ses duyunca bakmaya gelir, saldirir).
+
+Ekrandaki [AI]/[Yaratik]/[Possession] mesajlari GECICI TESHIS'tir; kurulum
+turu bitince koddan topluca silinecek (koddan "GEÇİCİ TEŞHİS" diye aranir).
+
+--------------------------------------------------------------------------------
+6. TEKNIK DETAY (merakli olan icin — davranisin ic kurallari)
+--------------------------------------------------------------------------------
+
+- Tum kararlar YALNIZ SUNUCUDA alinir; yeni alanlarin hicbiri replike degil.
+  Gorunen her sey (hiz, saldiri, possession, kacis kosusu) zaten replike olan
+  govde API'sinden akar. Multiplayer'da ek maliyet yok.
+- Kacis savasi ezer: kacan yaratik oyuncuyu gorse de VURULSA da kacmaya devam
+  eder. Kacis histerezisli: 900'de baslar, 1350'ye (1.5x) cikana kadar surer.
+- Pusu zari sadece "ses duyup arastirmaya CIKARKEN" atilir; tutmazsa 5sn
+  denemez (ayak sesi spami zar olasiligini sisirmesin diye). Basarili
+  possession'dan sonra PossessCooldown (45sn) beklenir.
+- Possession bitince yaratik uzakta belirdiyse eski hedefini UNUTUR (isinlanmis
+  gibi beeline atmaz); esyanin dibinde belirdiyse hedef korunur (maddeleşip
+  saldirma — istenen dramatik an).
+- Gorus > ses onceligi, "sesin konumuna git (wallhack yok)", intikam
+  (NotifyDamagedBy), stun/possession duraklatmalari AYNEN korundu.
+
+Sorusu olan Fuat'a (Arkadas 2) sorsun. Derin mimari: PROJECT_HANDOFF.md,
+AI kurallari: YARATIK_AI_LANE_REHBERI.md.
+================================================================================

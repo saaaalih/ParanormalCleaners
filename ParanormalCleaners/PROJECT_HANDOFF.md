@@ -2,7 +2,8 @@
 
 > Bu döküman, projeyi bir sonraki AI oturumuna (veya yeni bir ekip üyesine) sıfırdan anlatmak için hazırlandı.
 > Ana mimariyi, iş bölümünü, yapılmış/yapılacak işleri, tasarım vizyonunu ve fikir havuzunu içerir.
-> Son güncelleme: 2026-07-26 (görüş algısı 5.8 regresyonu düzeltildi + possession yalancı-başarı düzeltmesi + possession editörde test edildi). Bkz. bölüm 5'teki "2026-07-26 oturumu".
+> Son güncelleme: 2026-07-31 (yaratık AI davranış ağacı — AI lane'i/Arkadaş 2: Fleeing + taktik possession/pusu + kaçış huyu, CreatureAIController). Bkz. bölüm 5'teki "2026-07-31 oturumu" + YARATIK_AI_DEGISIKLIK_NOTU.txt.
+> Önceki: 2026-07-26 (görüş algısı 5.8 regresyonu düzeltildi + possession yalancı-başarı düzeltmesi + possession editörde test edildi).
 > Önceki: 2026-07-23 (possession/ele geçirme altyapısı: UPossessableComponent + yaratık EnterPossession/ExitPossession).
 > Önceki: 2026-07-22 (throwable temas hasarı + kırılma, melee trace genişletme, throwable+melee aynı item) · 2026-07-21 (UE 5.8 geçişi + hançer atış/pickup iyileştirmeleri + repo temizliği/force-push) · 2026-07-20 (bölüm 7 madde 1-6 kod olarak eklendi) · 2026-07-19 (5 omurga sistemi: güç durumu, gürültü, görev, fatura, ritüel yuvası)
 
@@ -224,6 +225,20 @@
 6. **BP_ExtractionZone faz testi:** Preparing→(bin-in)→InProgress→(ritüel 3/3)→Extraction→(bin)→Completed+fatura. Çok oyunculuda "tüm yaşayanlar binince" kuralı.
 7. **BP_RitualBindZone oluştur** + test: bölgedeki yaratık + RitualItem tag'li eşyayla E → süresiz stun; yanlış eşya → OnBindRejected; Empowered'da da çalışır.
 8. Tur bitince: **GEÇİCİ TEŞHİS ekran mesajları koddan silinecek** (AI'a söyle, tek derleme) + fatura/görev listesi UI'ları (WBP) + possession tetiklemenin AI lane'ine devri.
+
+### 2026-07-31 oturumu (yaratık AI lane'i — Arkadaş 2/Fuat)
+**Kod (derlendi, UE 5.8 — yalnız `CreatureAIController.h/.cpp` değişti, ortak dosyalara dokunulmadı):**
+- **Davranış ağacı deseni:** Tick artık öncelik seçici (kaçış > savaş > pusu > araştırma > dolaşma); kapılar (banish/stun/possession) korundu. İleride StateTree'ye birebir taşınacak şekilde modellendi.
+- **Taktik possession (pusu) — P debug tuşunun kalıcı yerine:** ses duyup araştırmaya çıkarken `PossessChance` (0.35) zarı tutarsa `FindNearestPossessable` → `ServerStartPossession` ile yakın eşyaya girer. `bUsePossessionTactic` (vars. KAPALI), `PossessSearchRadius` 2000, `PossessCooldown` 45sn; başarısız/boş denemede 5sn retry (ayak sesi spam'i zarı şişirmesin).
+- **Kaçış huyu (`Fleeing` state):** `bFleeWhenWeakened` (vars. KAPALI) açıkken Weakened yaratık oyuncu `FleeTriggerRange` (900) içine girince kaçar (histerezis 1.5x), önce eşyaya saklanmayı dener (zarsız), yoksa nav örneklemesiyle tehdide en uzak noktaya koşar. Kaçış savaşı ezer: görülen/vuran oyuncu hedeflenmez.
+- **Ses hafızası + possession sonrası temizlik:** `LastNoiseLocation` açık alana çıkarıldı; possession bitince uzakta belirdiyse eski hedef unutulur (beeline yok), yakında belirdiyse korunur.
+- Tüm karar mantığı sunucu-yerel (yeni alan replike edilmedi); görünen etkiler mevcut replike gövde API'sinden akar. Yeni GEÇİCİ TEŞHİS mesajları: `[AI] PUSU/SAKLANMA`, `[AI] KACIS`.
+- **Döküman:** `YARATIK_AI_DEGISIKLIK_NOTU.txt` (Arkadaş 1 için: değişen dosyalar, yeni ayarlar, harita lane'ine etkisi, profil kurulumu, test adımları).
+
+**Editörde bekleyen (bu oturumun kodları için):**
+- BP_Creature'un controller'ında `bUsePossessionTactic` / `bFleeWhenWeakened` açılıp pusu + kaçış testleri (sahnede TEK yaratık + possessable eşya; bkz. not txt §5).
+- Profil controller BP'leri (kütüphane: kör+keskin kulak+pusucu+korkak; gemi: normal görüş, possession kapalı) — not txt §4.
+- Testler geçince MyParanormalCharacter'daki **P debug tuşu node'u silinebilir** (kalıcı tetikleme artık kodda).
 
 ---
 

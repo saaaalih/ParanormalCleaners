@@ -2,7 +2,7 @@
 
 > Projenin gezinme haritası: hangi dosya nerede, ne işe yarar, neyle konuşur.
 > Mimarinin DERİN anlatımı `PROJECT_HANDOFF.md`'de; burası TERSE hızlı-başvuru indeksidir.
-> Son güncelleme: 2026-07-26 (görüş algısı 5.8 düzeltmesi: karakter sight-kaynağı kaydı + possession yalancı-başarı düzeltmesi + geçici teşhis mesajları)
+> Son güncelleme: 2026-07-31 (yaratık AI davranış ağacı: Fleeing durumu + taktik possession/pusu + kaçış huyu — CreatureAIController; bkz. YARATIK_AI_DEGISIKLIK_NOTU.txt)
 
 Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · UE 5.8
 
@@ -37,7 +37,7 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 | Dosya | Satır | Görev |
 |---|---|---|
 | `ParanormalCreature.h/.cpp` | — | Yaratık gövdesi: can, saldırı, ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, **possession** (`EnterPossession`/`ExitPossession`/`IsPossessing`), def olma/ödül |
-| `CreatureAIController.h/.cpp` | — | Beyin: FSM (Wandering/Chasing/Investigating), görüş+işitme algısı, stun duraklatma, possession duraklatma, algı UPROPERTY'leri. **2026-07-26:** BeginPlay yeniden-config sonrası `RequestStimuliListenerUpdate()` (5.8 görüş düzeltmesinin parçası); ⚠ geçici teşhis ekran mesajları içeriyor |
+| `CreatureAIController.h/.cpp` | — | Beyin: davranış ağacı deseninde FSM (Wandering/Chasing/Investigating/**Fleeing**) + öncelik seçici (kaçış > savaş > pusu > araştırma > dolaşma), görüş+işitme algısı, stun/possession duraklatma, algı UPROPERTY'leri. **2026-07-31:** taktik possession (pusu — P debug tuşunun kalıcı yerine, `bUsePossessionTactic`) + Weakened kaçış huyu (`bFleeWhenWeakened`) + ses hafızası; iki bayrak da vars. KAPALI. **2026-07-26:** BeginPlay yeniden-config sonrası `RequestStimuliListenerUpdate()`; ⚠ geçici teşhis ekran mesajları içeriyor |
 
 ### Can Sistemi (ortak)
 | Dosya | Satır | Görev |

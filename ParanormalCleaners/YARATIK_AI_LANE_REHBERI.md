@@ -191,8 +191,10 @@ if (Aday && Aday->CanBePossessed())          // FindNearestPossessable zaten ele
 
 ## 10. Sana Açık İş Listesi (öncelik sırası önerisi)
 
-1. **Possession tetikleme kararı** (P debug tuşunun kalıcı yerine): yaratık ne zaman / hangi eşyayı
-   possessler — §4'teki sözleşmeyle. İlk somut teslimat bu.
+1. ~~**Possession tetikleme kararı**~~ ✅ KOD YAPILDI (2026-07-31): pusu (ses duyunca zar +
+   cooldown'la eşyaya girme) + Weakened kaçış saklanması `CreatureAIController`'da;
+   `bUsePossessionTactic` bayrağıyla BP'den açılır (vars. kapalı). Editör testi bekliyor —
+   bkz. `YARATIK_AI_DEGISIKLIK_NOTU.txt`. Test geçince P debug tuşu BP'den silinecek.
 2. **Yaratık davranış profilleri:** kütüphane yaratığı (kör + keskin kulak: düşük Sight, yüksek Hearing)
    ve gemi yaratığı (normal görüş, hasar almaz ama stunlanabilir — kalıcı Empowered) BP değerleriyle.
 3. **Güç durumuna göre huy değişimi:** `OnCreatureStateChanged`'e bağlanıp Weakened'ken farklı davranış
