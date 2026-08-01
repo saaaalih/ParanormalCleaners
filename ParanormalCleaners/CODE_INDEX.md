@@ -2,7 +2,7 @@
 
 > Projenin gezinme haritası: hangi dosya nerede, ne işe yarar, neyle konuşur.
 > Mimarinin DERİN anlatımı `PROJECT_HANDOFF.md`'de; burası TERSE hızlı-başvuru indeksidir.
-> Son güncelleme: 2026-07-31 (yaratık AI davranış ağacı: Fleeing durumu + taktik possession/pusu + kaçış huyu — CreatureAIController; bkz. YARATIK_AI_DEGISIKLIK_NOTU.txt)
+> Son güncelleme: 2026-08-01 (yaratık animasyonu: GhostAnimationComponent prosedürel süzülme + wind-up saldırı, bkz. YARATIK_ANIMASYON_DEGISIKLIK_NOTU.md · oyuncu HUD: can+enerji şeritleri + StaminaComponent, bkz. CAN_BARI/ENERJI_SISTEMI notları)
 
 Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · UE 5.8
 
@@ -13,7 +13,7 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 ### Oyuncu
 | Dosya | Satır | Görev |
 |---|---|---|
-| `ParanormalCharacter.h/.cpp` | — | Gerçek FPS karakter: pickup/throw/use/melee/drop (Server RPC), sprint/crouch, ServerInteract (IInteractable), gürültü kancaları, ölüm/respawn, dost ateşi tespiti, **sight-kaynağı kaydı** (`StimuliSourceComp` — 5.8'de görüşün kopmaması için açık kayıt) |
+| `ParanormalCharacter.h/.cpp` | — | Gerçek FPS karakter: pickup/throw/use/melee/drop (Server RPC), sprint/crouch, ServerInteract (IInteractable), gürültü kancaları, ölüm/respawn, dost ateşi tespiti, **sight-kaynağı kaydı** (`StimuliSourceComp` — 5.8'de görüşün kopmaması için açık kayıt), **sprint enerji kapısı** (`StaminaComp` — enerji bitince sprint kesilir, client ön kontrol + sunucu doğrulama) |
 
 ### Etkileşim & Eşyalar
 | Dosya | Satır | Görev |
@@ -36,13 +36,21 @@ Yol: `Source/ParanormalCleaners/` · Modül: `ParanormalCleaners` (Runtime) · U
 ### Yaratık (AI)
 | Dosya | Satır | Görev |
 |---|---|---|
-| `ParanormalCreature.h/.cpp` | — | Yaratık gövdesi: can, saldırı, ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, **possession** (`EnterPossession`/`ExitPossession`/`IsPossessing`), def olma/ödül |
+| `ParanormalCreature.h/.cpp` | — | Yaratık gövdesi: can, saldırı (**2026-08-01: wind-up'lı — görsel önce, hasar `AttackWindupTime` sonra timer'la, vuruşta menzil yeniden doğrulanır, kaçan yemez**), ECreatureState (Empowered/Weakened/Banished), **stun ekseni**, **ForceBanish**, **possession** (`EnterPossession`/`ExitPossession`/`IsPossessing`), def olma/ödül (**banish görseli: prosedürel erime, `bUseRagdollOnBanish` ile eski ragdoll**) |
+| `GhostAnimationComponent.h/.cpp` | — | **[YENİ]** "Süzülen hayalet" kozmetik katmanı: hover+bobbing (hızla frekans artar — Velocity'den, AI durumu replike edilmeden), lean, stun titremesi, **saldırı koreografisi (gövde lunge + kol savurma + pençe — açı hesabı burada)**, banish erimesi, possession küçülme/büyüme geçişleri. Mesh relative transform sürülür, kapsül yerde; replikasyon SIFIR; dedicated'da kapalı. Detay: `YARATIK_ANIMASYON_DEGISIKLIK_NOTU.md` |
+| `GhostAnimInstance.h/.cpp` | — | **[YENİ]** ABP'siz animasyon beyni (`UAnimInstance` + özel proxy): idle sequence loop + kol kemiğine component-space savurma + parmak kemiklerine local pençe kıvrımı. Kemik adları iskeletten doğrulandı (`Hayalet_Kol_Sag`, `Hayalet_Parmak_Sag_0..3`); rig'de olmayan adlar sessizce atlanır. Mesh'e koddan `SetAnimInstanceClass`; tasarımcı ABP atarsa devre dışı kalır |
 | `CreatureAIController.h/.cpp` | — | Beyin: davranış ağacı deseninde FSM (Wandering/Chasing/Investigating/**Fleeing**) + öncelik seçici (kaçış > savaş > pusu > araştırma > dolaşma), görüş+işitme algısı, stun/possession duraklatma, algı UPROPERTY'leri. **2026-07-31:** taktik possession (pusu — P debug tuşunun kalıcı yerine, `bUsePossessionTactic`) + Weakened kaçış huyu (`bFleeWhenWeakened`) + ses hafızası; iki bayrak da vars. KAPALI. **2026-07-26:** BeginPlay yeniden-config sonrası `RequestStimuliListenerUpdate()`; ⚠ geçici teşhis ekran mesajları içeriyor |
 
 ### Can Sistemi (ortak)
 | Dosya | Satır | Görev |
 |---|---|---|
 | `HealthComponent.h/.cpp` | 95 / 104 | Can/hasar/ölüm TEK kaynağı (Character+Creature+Prop). `OnHealthChanged`/`OnDamaged`/`OnDeath`, `Heal`, **`Kill`** |
+| `StaminaComponent.h/.cpp` | — | **[YENİ]** Sprint enerjisi (HealthComponent'in kardeşi): sunucu-otoriter harcama/dolum, `bExhausted` histerezisi (0'da kilit, 20'de açılır), `RegenDelay`, `OnStaminaChanged` (UI) + `OnStaminaDepleted` (sunucu politika kancası), `CanSprint`. Detay: `ENERJI_SISTEMI_DEGISIKLIK_NOTU.md` |
+
+### Oyuncu HUD (UI)
+| Dosya | Satır | Görev |
+|---|---|---|
+| `PlayerHealthBarWidget.h/.cpp` | — | **[YENİ]** Minimalist HUD şeritleri: görsel ağaç KODDAN kurulur (WBP gerekmez), delegate'lere bağlı (Tick YOK). **SAĞ ÜST köşe**, `VerticalBox` sütunu: sayısal can (16pt) + 260×10 konturlu can şeridi (beyaz/kehribar/kırmızı) + altında 260×6 **enerji şeridi** (açık mavi; exhausted'da gri-mavi). Üretim/söküm: `ParanormalCharacter` (BeginPlay+PawnClientRestart / HandleDeath+EndPlay). Görünüm ayarları BP alt sınıfından ezilebilir. Detay: `CAN_BARI_DEGISIKLIK_NOTU.md` + `ENERJI_SISTEMI_DEGISIKLIK_NOTU.md` |
 
 ### Gürültü Motoru
 | Dosya | Satır | Görev |
@@ -95,12 +103,16 @@ APlayerState → AParanormalPlayerState
 
 UActorComponent
 ├── UHealthComponent                       → ortak can
+├── UStaminaComponent                      → sprint enerjisi (oyuncu)  [YENİ]
+├── UGhostAnimationComponent               → yaratık prosedürel animasyon (kozmetik)  [YENİ]
 ├── UThrowableComponent / UMeleeComponent  → eşya davranışları
 ├── UPossessableComponent                  → ele geçirilebilir davranışı  [YENİ]
 ├── UMissionManagerComponent               → görev (GameState üstünde)
 └── UDamageLedgerComponent                 → fatura (GameMode üstünde)
 
 UBlueprintFunctionLibrary → UParanormalNoiseEmitter
+UUserWidget → UPlayerHealthBarWidget            → oyuncu can barı (koddan kurulan)  [YENİ]
+UAnimInstance → UGhostAnimInstance              → hayalet ABP'siz animasyon beyni  [YENİ]
 ```
 
 ---
@@ -122,14 +134,14 @@ Aktif proje BP'leri `Content/Blueprints/anlık/` altında:
 | Blueprint | C++ ebeveyn | Not |
 |---|---|---|
 | `MyParanormalCharacter` | `AParanormalCharacter` | SKM_Manny_Simple + ABP_Unarmed |
-| `BP_Creature` | `AParanormalCreature` | SKM_Quinn_Simple |
+| `BP_Creature` | `AParanormalCreature` | mesh = `hayalet_UE5_yenilenmis` (KENDİ iskeleti, Mannequin değil; ABP yok — single-node idle + prosedürel GhostAnimComp). Not: eski "SKM_Quinn_Simple" bilgisi bayattı, 2026-08-01'de düzeltildi |
 | `MyThrowableItem` | `AInteractableItem` (+ThrowableComponent) | mutfak bıçağı |
 | `BP_CursedItem` | `AInteractableItem` | Actor Tag: `RitualItem` |
 | `BP_DestructibleProp` | `ADestructibleProp` | |
 | `BP_RitualReceptacle` | `ARitualReceptacle` | |
 | `BP_ExtractionZone` | `AExtractionZone` | ✅ oluşturulmuş |
 | `BP_ParanormalGameState` | `AParanormalGameState` | GameMode'un Game State Class'ı |
-| `WBP_HealthBar` | UUserWidget | HealthComp->OnHealthChanged'e bağlı |
+| `WBP_HealthBar` | UUserWidget | ⚠ ESKİ placeholder — yerini C++ `UPlayerHealthBarWidget` aldı (2026-08-01). BP'deki Create Widget/Add to Viewport düğümleri kaldırılmalı, yoksa ÇİFT bar (bkz. §5) |
 | `BP_FirstPersonGameMode` (`Content/FirstPerson/Blueprints`) | `AParanormalGameMode` | reparent edilmiş |
 
 **Girdi aksiyonları** (`Content/Input/Actions/`): IA_Move/Look/Jump/Interact/Throw/Use/Melee/Drop/Sprint/Crouch → `IMC_Default`.
@@ -140,6 +152,10 @@ Aktif proje BP'leri `Content/Blueprints/anlık/` altında:
 ## 5. Editörde Bekleyen (bkz. PROJECT_HANDOFF.md §5)
 
 Kod tamam, editör kurulumu bekleyen: BP_ExtractionZone yerleştir+ayarla, BP_RitualBindZone oluştur, stun/algı/ExtractionZone/BindZone BP kancaları (kozmetik), fatura & görev listesi UI (WBP).
+
+**Can barı (2026-08-01):** C++ bar otomatik çalışır, editör işi TEK: `MyParanormalCharacter` BP'sindeki eski `WBP_HealthBar` Create Widget/Add to Viewport düğümlerini SİL (çift bar önlemi). Detay: `CAN_BARI_DEGISIKLIK_NOTU.md` §5.
+
+**Yaratık animasyonu (2026-08-01):** sistem otomatik çalışır, editör işi TEK: `anlık/BP_Creature` > Components > GhostAnimComp > **Idle Animation = `hayalet_UE5_yenilenmis_Anim`** ata (opsiyonel ama önerilir). Detay: `YARATIK_ANIMASYON_DEGISIKLIK_NOTU.md` §4.
 
 **Possession (2026-07-23):** TV/prop'a `PossessableComponent` ekle (**mesh Mobility=Movable**, yoksa uçmaz) + bıçağa (`MyThrowableItem`) `PossessableComponent` ekle. Yaratık AI'ı henüz possession çağırmıyor (arkadaşının lane'i) — test için debug tuşuyla `FindNearestPossessable`+`ServerStartPossession`. BP kancaları (`OnPossessionStarted`/`OnPossessedLunge`, `OnEnterPossession`) kozmetik.
 

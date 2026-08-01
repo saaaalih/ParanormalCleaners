@@ -140,7 +140,7 @@
 - K debug tuşu → Apply Damage(Self, 150) (ölüm testi)
 
 ### Editörde kurulanlar (2026-07-19, hepsi test edildi ✅)
-- **BP_Creature** (AParanormalCreature): SKM_Quinn_Simple + ABP_Unarmed, MaxHealth HealthComp'ta
+- **BP_Creature** (AParanormalCreature): mesh = `hayalet_UE5_yenilenmis` (kendi iskeleti; ABP yok — GhostAnimComp prosedürel + single-node idle, bkz. YARATIK_ANIMASYON_DEGISIKLIK_NOTU.md), MaxHealth HealthComp'ta. (Eski "SKM_Quinn_Simple + ABP_Unarmed" bilgisi bayattı — 2026-08-01 düzeltildi)
 - **BP_RitualReceptacle** (ARitualReceptacle) — sahnede 1 adet
 - **BP_CursedItem** (AInteractableItem) — Actor Tags: `RitualItem`, sahnede 3 adet
 - **BP_ParanormalGameState** (AParanormalGameState) — BP_FirstPersonGameMode'un Game State Class'ı buna çevrildi; `OnFinalBillReady` + `OnMissionPhaseChanged` eventleri burada (şimdilik Print String)

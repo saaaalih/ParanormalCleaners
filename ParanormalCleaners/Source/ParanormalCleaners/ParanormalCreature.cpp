@@ -6,6 +6,7 @@
 #include "ParanormalPlayerState.h"
 #include "ParanormalGameState.h"
 #include "HealthComponent.h"
+#include "GhostAnimationComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/DamageType.h"
@@ -31,10 +32,20 @@ AParanormalCreature::AParanormalCreature()
 	// Can/hasar/def olma ortak component'te (oyuncuyla aynı). BP'de MaxHealth: Components > HealthComp.
 	HealthComp = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComp"));
 
+	// Prosedürel "süzülen hayalet" görsel katmanı (bkz. UGhostAnimationComponent).
+	// Tüm mevcut/yeni BP'ler otomatik alır; idle animasyonu BP'de component'ten atanır.
+	GhostAnimComp = CreateDefaultSubobject<UGhostAnimationComponent>(TEXT("GhostAnimComp"));
+
 	AttackDamage = 20.f;
 	AttackRange = 180.f;
 	AttackCooldown = 1.5f;
+	AttackWindupTime = 0.35f;
+	AttackImpactRangeMultiplier = 1.6f;
 	LastAttackTime = -100.f;
+	bAttackWindupActive = false;
+
+	// Banish varsayılanı: prosedürel eriyip yok olma (ragdoll tek tıkla geri açılabilir)
+	bUseRagdollOnBanish = false;
 
 	WanderSpeed = 200.f;
 	ChaseSpeed = 520.f;
@@ -161,6 +172,9 @@ void AParanormalCreature::ApplyStun(float Duration)
 	const bool bWasStunned = bIsStunned;
 	bIsStunned = true;
 
+	// Stun bekleyen wind-up saldırısını keser: donmuş yaratık vuruş tamamlayamaz
+	CancelPendingAttack();
+
 	if (Duration > 0.f)
 	{
 		// Zaten stunluysa kalan süreyle karşılaştır: üst üste binen tuzaklar birbirini
@@ -225,6 +239,9 @@ void AParanormalCreature::EnterPossession(const FVector& VesselLocation)
 	}
 
 	bIsPossessing = true;
+
+	// Eşyaya giren yaratık bekleyen saldırısını tamamlayamaz
+	CancelPendingAttack();
 
 	// AI'ı hemen durdur (controller Tick'i de IsPossessing() ile duraklayacak ama bekleme olmasın)
 	if (AAIController* AI = Cast<AAIController>(GetController()))
@@ -310,8 +327,8 @@ void AParanormalCreature::ApplyPossessionVisuals(bool bHide)
 		return;
 	}
 
-	SetActorHiddenInGame(bHide);
-
+	// OYNANIŞ her zaman ANINDA: collision/hareket görsel geçişi beklemez (kaybolma
+	// animasyonu oynarken yaratığın içinden geçilebilir olması İSTENEN davranış)
 	if (GetCapsuleComponent())
 	{
 		GetCapsuleComponent()->SetCollisionEnabled(bHide ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
@@ -326,6 +343,29 @@ void AParanormalCreature::ApplyPossessionVisuals(bool bHide)
 		else
 		{
 			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		}
+	}
+
+	// GÖRSEL geçişli: girişte küçülerek kaybol (gizleme geçiş sonunda component'te),
+	// çıkışta hemen görünür olup küçükten büyü. Görsel katman pasifse (dedicated) eski
+	// anında gizle/göster davranışı.
+	if (bHide)
+	{
+		if (GhostAnimComp && GhostAnimComp->IsVisualActive())
+		{
+			GhostAnimComp->StartPossessionVanish();
+		}
+		else
+		{
+			SetActorHiddenInGame(true);
+		}
+	}
+	else
+	{
+		SetActorHiddenInGame(false);
+		if (GhostAnimComp && GhostAnimComp->IsVisualActive())
+		{
+			GhostAnimComp->StartPossessionAppear();
 		}
 	}
 }
@@ -350,7 +390,8 @@ void AParanormalCreature::HandleDamaged(UHealthComponent* HC, float Damage, ACon
 
 bool AParanormalCreature::PerformAttack(AActor* Target)
 {
-	if (!HasAuthority() || IsBanished() || !Target)
+	// bAttackWindupActive: wind-up sürerken ikinci saldırı başlamaz (cooldown'dan bağımsız kilit)
+	if (!HasAuthority() || IsBanished() || !Target || bAttackWindupActive)
 	{
 		return false;
 	}
@@ -367,17 +408,67 @@ bool AParanormalCreature::PerformAttack(AActor* Target)
 		return false;
 	}
 
+	// Cooldown wind-up BAŞINDA sayılır: saldırı ritmi (başlangıçtan başlangıca) eski
+	// davranışla aynı kalır; AI'ın "true = saldırı başlatıldı" sözleşmesi de korunur —
+	// CreatureAIController'da hiçbir değişiklik gerekmez.
 	LastAttackTime = GetWorld()->GetTimeSeconds();
+	PendingAttackTarget = Target;
+	bAttackWindupActive = true;
+
+	// Görsel HEMEN başlar (geri çekilme + BP kancası); hasar AttackWindupTime sonra
+	// DeliverAttackDamage'da yeniden doğrulanarak iner — oyuncunun kaçma penceresi bu aralıktır
+	MulticastAttackWindupFX(Target);
+	GetWorldTimerManager().SetTimer(AttackWindupTimerHandle, this, &AParanormalCreature::DeliverAttackDamage, AttackWindupTime, false);
+
+	return true;
+}
+
+void AParanormalCreature::DeliverAttackDamage()
+{
+	// Timer yalnızca sunucuda kurulur; yine de otorite kontrolü kalsın (savunmacı)
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bAttackWindupActive = false;
+
+	// Wind-up sırasında dünya değişmiş olabilir: def edildik / stunlandık / eşyaya girdik /
+	// hedef yok oldu → hasar SESSİZCE iptal (vuruş FX'i de oynamaz, yarım kalmış saldırı hissi doğru)
+	AActor* Target = PendingAttackTarget.Get();
+	PendingAttackTarget = nullptr;
+
+	if (IsBanished() || bIsStunned || bIsPossessing || !Target)
+	{
+		return;
+	}
+
+	// VURUŞ menzili: başlatma toleransından (1.2) daha cömert (1.6) — wind-up boyunca
+	// geri kaçan ama kararlı sprint atmayan oyuncu yine yer (bkz. header gerekçesi)
+	if (FVector::Dist(GetActorLocation(), Target->GetActorLocation()) > AttackRange * AttackImpactRangeMultiplier)
+	{
+		return;
+	}
 
 	// GEÇİCİ TEŞHİS: saldırının gerçekten uygulandığı ekranda görünsün (doğrulanınca silinecek)
-	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Orange, FString::Printf(TEXT("[Yaratik] SALDIRI: %s -> %.0f hasar"), *Target->GetName(), AttackDamage));
+	if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Orange, FString::Printf(TEXT("[Yaratik] SALDIRI VURDU: %s -> %.0f hasar"), *Target->GetName(), AttackDamage));
 
 	UGameplayStatics::ApplyDamage(Target, AttackDamage, GetController(), this, UDamageType::StaticClass());
 
-	// Animasyon/ses her makinede görülsün
+	// Vuruş animasyonu/sesi her makinede görülsün (öne atılma + BP OnAttackPerformed)
 	MulticastAttackFX(Target);
+}
 
-	return true;
+void AParanormalCreature::CancelPendingAttack()
+{
+	if (!HasAuthority() || !bAttackWindupActive)
+	{
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(AttackWindupTimerHandle);
+	bAttackWindupActive = false;
+	PendingAttackTarget = nullptr;
 }
 
 void AParanormalCreature::SetChasing(bool bChasing)
@@ -420,8 +511,10 @@ void AParanormalCreature::HandleBanish(UHealthComponent* HC, AController* Banish
 		GS->NotifyCreatureBanished(this, BanisherController);
 	}
 
-	// Def edildi: bekleyen süreli stun timer'ı ceset üzerinde EndStun tetiklemesin
+	// Def edildi: bekleyen süreli stun timer'ı ceset üzerinde EndStun tetiklemesin,
+	// bekleyen wind-up saldırısı da ölü yaratıktan hasar vurmasın
 	GetWorldTimerManager().ClearTimer(StunTimerHandle);
+	CancelPendingAttack();
 
 	// AI controller'ı ayır ve yok et; ceset bir süre sahnede kalıp temizlenir.
 	// İleride dissolve VFX gelince süre efekte göre ayarlanır.
@@ -441,16 +534,43 @@ void AParanormalCreature::ApplyBanishVisuals()
 		GetCharacterMovement()->DisableMovement();
 	}
 
-	if (GetMesh())
+	// Görsel seçim: ragdoll (eski davranış, tek tıkla geri) ya da prosedürel eriyip
+	// yok olma. Dedicated server'da GhostAnimComp pasiftir — görsel yok, SetLifeSpan(8)
+	// aktörü yine temizler.
+	if (bUseRagdollOnBanish)
 	{
-		GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
-		GetMesh()->SetSimulatePhysics(true);
+		if (GetMesh())
+		{
+			GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
+			GetMesh()->SetSimulatePhysics(true);
+		}
+	}
+	else if (GhostAnimComp && GhostAnimComp->IsVisualActive())
+	{
+		GhostAnimComp->StartBanishDissolve();
 	}
 }
 
 void AParanormalCreature::MulticastAttackFX_Implementation(AActor* Target)
 {
+	// Vuruş anı: öne atılma (prosedürel) + BP kancası
+	if (GhostAnimComp)
+	{
+		GhostAnimComp->NotifyAttackImpact();
+	}
+
 	OnAttackPerformed(Target);
+}
+
+void AParanormalCreature::MulticastAttackWindupFX_Implementation(AActor* Target)
+{
+	// Wind-up başlangıcı: geriye gerilme (prosedürel) + BP kancası
+	if (GhostAnimComp)
+	{
+		GhostAnimComp->NotifyAttackWindup(AttackWindupTime);
+	}
+
+	OnAttackWindup(Target);
 }
 
 void AParanormalCreature::MulticastDamageIgnoredFX_Implementation(AActor* DamageCauser)

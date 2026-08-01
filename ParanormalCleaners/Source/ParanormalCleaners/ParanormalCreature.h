@@ -82,6 +82,14 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Creature|Health", meta = (AllowPrivateAccess = "true"))
 	class UHealthComponent* HealthComp;
 
+	// --- ANIMATION (prosedürel "süzülen hayalet" görsel katmanı) ---
+
+	// Hover/lean/stun titremesi/saldırı lunge'ı/banish erimesi/possession geçişleri —
+	// tamamı kozmetik, tamamı bu component'te (bkz. UGhostAnimationComponent). Idle
+	// animasyonu atamak için: BP'de Components > GhostAnimComp > Idle Animation.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Creature|Animation", meta = (AllowPrivateAccess = "true"))
+	class UGhostAnimationComponent* GhostAnimComp;
+
 	// --- COMBAT ---
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Creature|Combat")
@@ -94,6 +102,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Creature|Combat")
 	float AttackCooldown;
 
+	// Wind-up süresi (sn): saldırı görseli başladıktan hasarın inmesine kadar geçen süre.
+	// Oyuncuya kaçma penceresi verir; hasar timer'la gecikmeli uygulanır (bkz. PerformAttack).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Creature|Combat")
+	float AttackWindupTime;
+
+	// Vuruş ANINDAKİ menzil toleransı (AttackRange çarpanı). Wind-up sırasında geri kaçan
+	// oyuncu ~150-200 cm açılabilir; 1.2'lik başlatma toleransı vuruşta kullanılsaydı
+	// wind-up neredeyse hep boşa düşerdi. 1.6 = kararlı sprint kaçışı kurtarır, yerinde kalan yer.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Creature|Combat")
+	float AttackImpactRangeMultiplier;
+
 	// --- MOVEMENT ---
 
 	// Sakin dolaşma hızı; kovalamaya geçince ChaseSpeed uygulanır (bkz. SetChasing)
@@ -102,6 +121,14 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Creature|Movement")
 	float ChaseSpeed;
+
+	// --- BANISH GÖRSELİ ---
+
+	// true: eski davranış — def olunca ceset ragdoll'a düşer.
+	// false (varsayılan): prosedürel "eriyip yok olma" (küçülme + girdap spin + zemine
+	// batma, bkz. GhostAnimationComponent::StartBanishDissolve). Tek tıkla A/B karşılaştırılabilir.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Creature|Banish")
+	bool bUseRagdollOnBanish;
 
 	// --- REWARDS ---
 
@@ -184,9 +211,15 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Creature|Events")
 	void OnBanished();
 
-	// Saldırı vuruşu anında (tüm makinelerde) tetiklenir — pençe animasyonu/ses buraya
+	// Saldırı VURUŞU anında (tüm makinelerde) tetiklenir — hasar da bu anda iner.
+	// (Wind-up sistemiyle birlikte artık saldırı BAŞLANGICINDAN AttackWindupTime sonra gelir.)
 	UFUNCTION(BlueprintImplementableEvent, Category = "Creature|Events")
 	void OnAttackPerformed(AActor* Target);
+
+	// Saldırı HAZIRLANIRKEN (wind-up başlangıcı, tüm makinelerde) tetiklenir — gerilme
+	// sesi/parlama buraya; hasar henüz İNMEDİ, oyuncunun kaçma penceresi bu an açılır
+	UFUNCTION(BlueprintImplementableEvent, Category = "Creature|Events")
+	void OnAttackWindup(AActor* Target);
 
 	// Güç durumu değiştiğinde (tüm makinelerde) tetiklenir — zayıflama VFX'i (aura sönmesi,
 	// renk değişimi) buraya bağlanacak
@@ -235,6 +268,18 @@ protected:
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastAttackFX(AActor* Target);
 
+	// Wind-up görsel kancasını tüm client'larda tetikler (geri çekilme + BP OnAttackWindup).
+	// Unreliable: kaybolursa yalnızca görsel kaçar, hasar zamanlaması sunucuda güvende.
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastAttackWindupFX(AActor* Target);
+
+	// Wind-up timer'ının hedefi (yalnızca sunucu): iptal koşullarını ve VURUŞ menzilini
+	// yeniden doğrulayıp hasarı uygular — hedef kaçtıysa hasar İNMEZ
+	void DeliverAttackDamage();
+
+	// Bekleyen wind-up saldırısını iptal eder (stun/banish/possession kesmeleri çağırır)
+	void CancelPendingAttack();
+
 	// "Hasar işlemedi" görsel kancasını tüm client'larda tetikler
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastDamageIgnoredFX(AActor* DamageCauser);
@@ -258,4 +303,16 @@ protected:
 
 	// Süreli stun'ın bitiş zamanlayıcısı (süresiz stun'da kurulmaz)
 	FTimerHandle StunTimerHandle;
+
+	// --- WIND-UP SALDIRI DURUMU (yalnızca sunucuda anlamlı, replike DEĞİL) ---
+
+	// Hasarın gecikmeli inişini süren timer
+	FTimerHandle AttackWindupTimerHandle;
+
+	// Vuruş anında doğrulanacak hedef (bu arada ölür/silinirse weak ptr güvenle boşalır)
+	TWeakObjectPtr<AActor> PendingAttackTarget;
+
+	// AttackCooldown < AttackWindupTime gibi uç ayarlara karşı ek kilit: wind-up
+	// sürerken ikinci saldırı BAŞLATILAMAZ (cooldown tek başına bunu garanti etmez)
+	bool bAttackWindupActive;
 };

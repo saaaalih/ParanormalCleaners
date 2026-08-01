@@ -177,7 +177,7 @@ if (Aday && Aday->CanBePossessed())          // FindNearestPossessable zaten ele
   **L** = MissionPhase Completed (fatura testi, sadece sunucu penceresi), **P** = en yakın possessable'ı
   possess ettir (GEÇİCİ — senin kalıcı tetiklemen gelince kalkacak).
 - Multiplayer test: PIE'de 2+ oyuncu, "Play As Listen Server". AI yalnızca sunucu penceresinde koşar.
-- Yaratık BP'si: `Content/Blueprints/anlık/BP_Creature` (SKM_Quinn_Simple). `InitialCreatureState`
+- Yaratık BP'si: `Content/Blueprints/anlık/BP_Creature` (mesh: `hayalet_UE5_yenilenmis`; 2026-08-01'den beri GhostAnimComp prosedürel animasyon). `InitialCreatureState`
   test sahnesinde Weakened (attack-only banish testi bozulmasın); ritüel testi için instance'da Empowered yap.
 
 ## 9. Derleme

@@ -11,6 +11,8 @@ class AInteractableItem;
 class UInputMappingContext;
 class UInputAction;
 class UAIPerceptionStimuliSourceComponent;
+class UPlayerHealthBarWidget;
+class UStaminaComponent;
 struct FInputActionValue;
 
 UCLASS()
@@ -32,6 +34,15 @@ public:
 
 	// Called to bind functionality to input
 	virtual void SetupPlayerInputComponent(class UInputComponent* PlayerInputComponent) override;
+
+	// Client'ta possession tamamlandığında çalışır. Can barı burada da kurulur çünkü
+	// client'ta BeginPlay, possession replikasyonundan ÖNCE gelebilir — o durumda
+	// BeginPlay'deki IsLocallyControlled() false döner ve bar hiç doğmazdı.
+	// (Possess-BeginPlay sıralama tuzağı: aynı tuzağa AI controller'da da düşmüştük.)
+	virtual void PawnClientRestart() override;
+
+	// Pawn sahneden kalkarken (respawn'da eski ceset dahil) barı ekrandan söker
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// Network Replication Setup
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -158,6 +169,14 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Health")
 	bool IsDead() const;
 
+	// --- STAMINA ---
+
+	// Sprint enerjisi (bkz. UStaminaComponent): harcama/dolum/tükenme otoritesi bu
+	// component'te, sunucuda yaşar. Enerji bitince sprint kesilir ve MinStaminaToSprint
+	// dolana kadar yeniden başlatılamaz. Ayarlar: BP'de Components > StaminaComp > Details.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stamina", meta = (AllowPrivateAccess = "true"))
+	UStaminaComponent* StaminaComp;
+
 	// Can her değiştiğinde tetiklenir; UI/ses/ekran efekti tasarımcısı C++'a dokunmadan
 	// Blueprint'te implement edebilir. HealthComp->OnHealthChanged'e bağlı kalır — bu sayede
 	// mevcut can barı Blueprint'iniz HİÇ değişmeden çalışmaya devam eder.
@@ -167,6 +186,19 @@ public:
 	// Ölüm anında (tüm makinelerde) tetiklenir; ses/VFX/UI için Blueprint kancası
 	UFUNCTION(BlueprintImplementableEvent, Category = "Health Events")
 	void OnDeath();
+
+	// --- UI ---
+
+	// Ekrana basılacak can barı sınıfı. Varsayılan = UPlayerHealthBarWidget (koddan
+	// kurulan minimalist bar; WBP GEREKMEZ). Tasarımcı görünümü değiştirmek isterse
+	// bundan türeyen bir BP yapıp buraya atar — C++'a dokunmadan.
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TSubclassOf<UPlayerHealthBarWidget> HealthBarWidgetClass;
+
+	// Yaşayan bar instance'ı; YALNIZCA bu pawn'ı yerel kontrol eden makinede var olur
+	// (dedicated server ve diğer client'larda hiç yaratılmaz — UI kişiseldir)
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "UI")
+	UPlayerHealthBarWidget* HealthBarWidget;
 
 	// --- FUNCTIONS ---
 
@@ -243,6 +275,11 @@ protected:
 	UFUNCTION()
 	void OnRep_IsSprinting();
 
+	// StaminaComp->OnStaminaDepleted'e bağlanır (yalnızca sunucu): enerji bitince
+	// sprinti otoriter biçimde keser — client "koşuyorum" dese de hız düşer
+	UFUNCTION()
+	void HandleStaminaDepleted(UStaminaComponent* SC);
+
 	// --- DEATH ---
 
 	// HealthComp->OnHealthChanged'e bağlanır; BP'deki OnHealthChanged kancasını besler (UI)
@@ -265,4 +302,14 @@ protected:
 
 	// Ölümün GÖRSEL kısmı (ragdoll, collision kapatma); her makinede aynı ceset için ayrı tutulur
 	void ApplyDeathVisuals();
+
+	// --- UI (can barı) ---
+
+	// Barı yaratıp viewport'a ekler ve HealthComp'a bağlar. Çift çağrıya karşı
+	// korumalı (BeginPlay + PawnClientRestart ikisi de çağırabilir, bar TEK olur).
+	// Yalnızca yerel PlayerController'ı olan makinede iş yapar.
+	void CreateHealthBarWidget();
+
+	// Barı viewport'tan söker (ölüm ve EndPlay'den çağrılır; yoksa sessizce geçer)
+	void RemoveHealthBarWidget();
 };

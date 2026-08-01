@@ -16,6 +16,9 @@
 #include "ParanormalGameMode.h"
 #include "ParanormalGameState.h"
 #include "HealthComponent.h"
+#include "StaminaComponent.h"
+#include "PlayerHealthBarWidget.h"
+#include "Blueprint/UserWidget.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Perception/AIPerceptionStimuliSourceComponent.h"
@@ -40,6 +43,9 @@ AParanormalCharacter::AParanormalCharacter()
 	// Can/hasar/ölüm bu component'te toplandı (bkz. UHealthComponent). MaxHealth'i ayarlamak
 	// için BP'de Components > HealthComp > Details.
 	HealthComp = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComp"));
+
+	// Sprint enerjisi (bkz. UStaminaComponent). Harcama/dolum oranları component'te ayarlanır.
+	StaminaComp = CreateDefaultSubobject<UStaminaComponent>(TEXT("StaminaComp"));
 
 	// Yaratığın görüş algısına AÇIK kayıt (bkz. header'daki açıklama): pawn otomatik kayıt
 	// varsayımına güvenilmez, oyuncu kendini sight kaynağı olarak bildirir.
@@ -68,6 +74,11 @@ AParanormalCharacter::AParanormalCharacter()
 
 	// Sunucu tarafı melee/aim hesaplarının kameramızla aynı yükseklikten yapılması için
 	BaseEyeHeight = 64.f;
+
+	// Can barı: varsayılan, koddan kurulan minimalist widget. WBP atamak ZORUNLU değil;
+	// görünümü özelleştirmek isteyen BP alt sınıfını buraya atar (bkz. PlayerHealthBarWidget.h)
+	HealthBarWidgetClass = UPlayerHealthBarWidget::StaticClass();
+	HealthBarWidget = nullptr;
 }
 
 // Called when the game starts or when spawned
@@ -89,6 +100,12 @@ void AParanormalCharacter::BeginPlay()
 		}
 	}
 
+	// Enerji tükenme politikası: delegate zaten yalnızca sunucuda tetiklenir, bağ da sunucuda kurulur
+	if (StaminaComp && HasAuthority())
+	{
+		StaminaComp->OnStaminaDepleted.AddDynamic(this, &AParanormalCharacter::HandleStaminaDepleted);
+	}
+
 	// Input Mapping Context sadece bu pawn'ı yerel olarak kontrol eden client'ta eklenir
 	if (IsLocallyControlled())
 	{
@@ -108,6 +125,63 @@ void AParanormalCharacter::BeginPlay()
 			}
 		}
 	}
+
+	// Can barı UI'ı — yalnızca yerel oyuncuda. Client'ta possession henüz gelmediyse
+	// burada kurulamaz; o durumda PawnClientRestart devralır (çift kurulum korumalı).
+	CreateHealthBarWidget();
+}
+
+void AParanormalCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+
+	// Possession client'a ulaştığında (BeginPlay'den önce ya da sonra) bar garanti kurulur
+	CreateHealthBarWidget();
+}
+
+void AParanormalCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Pawn her ne sebeple kalkarsa kalksın (level geçişi, ceset lifespan'ı, Destroy)
+	// bar ekranda öksüz kalmasın
+	RemoveHealthBarWidget();
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void AParanormalCharacter::CreateHealthBarWidget()
+{
+	// Çift kurulum koruması: BeginPlay + PawnClientRestart ikisi de çağırır, bar TEK olur
+	if (HealthBarWidget || !HealthBarWidgetClass || !HealthComp)
+	{
+		return;
+	}
+
+	// UI kişiseldir: yalnızca bu pawn'ı YEREL kontrol eden PlayerController'da kurulur.
+	// Dedicated server'da ve diğer oyuncuların makinelerinde bu koşul asla sağlanmaz.
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+
+	HealthBarWidget = CreateWidget<UPlayerHealthBarWidget>(PC, HealthBarWidgetClass);
+	if (HealthBarWidget)
+	{
+		// ZOrder 0: bar en altta kalsın, ileride gelecek görev/fatura UI'ları üstüne binebilsin
+		HealthBarWidget->AddToViewport(0);
+		HealthBarWidget->InitializeHealthBar(HealthComp);
+		HealthBarWidget->InitializeStaminaBar(StaminaComp);
+	}
+}
+
+void AParanormalCharacter::RemoveHealthBarWidget()
+{
+	if (HealthBarWidget)
+	{
+		// RemoveFromParent -> NativeDestruct -> delegate bağı widget tarafında çözülür
+		HealthBarWidget->RemoveFromParent();
+		HealthBarWidget = nullptr;
+	}
 }
 
 // Called every frame
@@ -123,6 +197,21 @@ void AParanormalCharacter::Tick(float DeltaTime)
 	{
 		LastSprintNoiseTime = GetWorld()->GetTimeSeconds();
 		UParanormalNoiseEmitter::EmitNoise(this, this, GetActorLocation(), SprintNoiseLoudness, this);
+	}
+
+	// Enerji harcama beslemesi (yalnızca sunucu): ayak sesiyle AYNI eşik — sprint tuşu
+	// basılı ama yerinden kımıldamayan oyuncu ses de üretmez, enerji de yakmaz.
+	if (HasAuthority() && StaminaComp)
+	{
+		StaminaComp->SetDraining(bIsSprinting && !IsDead()
+			&& GetVelocity().SizeSquared() > FMath::Square(WalkSpeed));
+	}
+
+	// Yerel his: enerji bittiği karede owning client hızını BEKLEMEDEN düşürür
+	// (sunucunun otoriter kesişi HandleStaminaDepleted'te; bu sadece ping gizler)
+	if (IsLocallyControlled() && bIsSprinting && StaminaComp && StaminaComp->GetStamina() <= 0.f)
+	{
+		SetSprinting(false);
 	}
 }
 
@@ -265,6 +354,10 @@ void AParanormalCharacter::HandleDeath(UHealthComponent* HC, AController* Killer
 	// --- TÜM makinelerde: görsel ölüm ---
 	ApplyDeathVisuals();
 	OnDeath();
+
+	// Can barı ölümle birlikte iner (ceset 15 sn sahnede kalıyor; boş bar o süre ekranda
+	// asılı kalmasın). Respawn'da yeni pawn kendi barını sıfırdan kurar.
+	RemoveHealthBarWidget();
 
 	// --- Yalnızca sunucuda: ölüm politikası ---
 	if (!HasAuthority())
@@ -464,6 +557,13 @@ void AParanormalCharacter::SetSprinting(bool bNewSprinting)
 
 void AParanormalCharacter::StartSprint()
 {
+	// Yerel ÖN kontrol (his): enerji yok/kilitliyken tuşa basmak hiç hız değiştirmesin.
+	// Otorite yine sunucuda — ServerSetSprinting aynı kuralı bir daha doğrular.
+	if (StaminaComp && !StaminaComp->CanSprint())
+	{
+		return;
+	}
+
 	SetSprinting(true);
 }
 
@@ -496,6 +596,14 @@ void AParanormalCharacter::ApplySprintSpeed()
 void AParanormalCharacter::OnRep_IsSprinting()
 {
 	ApplySprintSpeed();
+}
+
+void AParanormalCharacter::HandleStaminaDepleted(UStaminaComponent* SC)
+{
+	// Otoriter kesiş (yalnızca sunucuda tetiklenir): bIsSprinting=false replike olur,
+	// tüm makineler hızı OnRep üzerinden senkronlar. Client'ın yerel Tick kesişi
+	// yalnızca bu kararın ping'ini gizler.
+	SetSprinting(false);
 }
 
 void AParanormalCharacter::TryPickup()
@@ -642,5 +750,12 @@ bool AParanormalCharacter::ServerSetSprinting_Validate(bool bNewSprinting)
 
 void AParanormalCharacter::ServerSetSprinting_Implementation(bool bNewSprinting)
 {
+	// Sunucu doğrulaması: client ön kontrolü atlatsa bile (hile/desync) enerjisiz
+	// sprint isteği burada düşer — hız otoritesi replike bIsSprinting'te kalır
+	if (bNewSprinting && StaminaComp && !StaminaComp->CanSprint())
+	{
+		return;
+	}
+
 	SetSprinting(bNewSprinting);
 }

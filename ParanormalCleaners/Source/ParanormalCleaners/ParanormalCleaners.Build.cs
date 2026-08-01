@@ -12,8 +12,9 @@ public class ParanormalCleaners : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "Niagara", "AIModule", "NavigationSystem", "GameplayTasks" });
 
-		// Uncomment if you are using Slate UI
-		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
+		// UMG can barı (PlayerHealthBarWidget): UMG widget sınıfları + koddan stil
+		// kurulumu (FSlateRoundedBoxBrush/FProgressBarStyle) için Slate/SlateCore
+		PrivateDependencyModuleNames.AddRange(new string[] { "UMG", "Slate", "SlateCore" });
 		
 		// Uncomment if you are using online features
 		// PrivateDependencyModuleNames.Add("OnlineSubsystem");
