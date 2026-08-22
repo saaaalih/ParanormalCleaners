@@ -12,6 +12,9 @@ public class ParanormalCleaners : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "Niagara", "AIModule", "NavigationSystem", "GameplayTasks" });
 
+		// Kafa parçalarının klasörden otomatik bulunması (bkz. UHeadAnimationComponent::AttachFolderParts)
+		PrivateDependencyModuleNames.Add("AssetRegistry");
+
 		// UMG can barı (PlayerHealthBarWidget): UMG widget sınıfları + koddan stil
 		// kurulumu (FSlateRoundedBoxBrush/FProgressBarStyle) için Slate/SlateCore
 		PrivateDependencyModuleNames.AddRange(new string[] { "UMG", "Slate", "SlateCore" });

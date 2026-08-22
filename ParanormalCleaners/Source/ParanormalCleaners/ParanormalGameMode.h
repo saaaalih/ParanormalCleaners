@@ -41,6 +41,25 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rules")
 	bool bAllowRespawn;
 
+	// AÇIKSA ölen oyuncu sahnede yeniden doğmaz, ANA MENÜYE döner (istenen akış:
+	// menü -> oyna -> öl -> menü). bAllowRespawn'dan ÖNCELİKLİDİR — açıkken respawn
+	// hiç çalışmaz. Ko-op'ta "ölen arkadaşını bekler" davranışını isteyen bunu kapatır.
+	//
+	// UYARI (çok oyunculu): client için menüye dönmek SUNUCUDAN KOPMAK demektir;
+	// oyuncu oturuma geri dönmek isterse yeniden bağlanmalıdır. Tek kişilik/host
+	// akışında böyle bir sorun yoktur.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rules")
+	bool bReturnToMenuOnDeath;
+
+	// Ölümde dönülecek ana menü haritası
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rules")
+	FName MenuLevelName;
+
+	// Ölüm ile menüye dönüş arasındaki bekleme (sn): oyuncu öldüğünü GÖRSÜN,
+	// ekran anında menüye sıçramasın
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rules")
+	float ReturnToMenuDelay;
+
 	// --- FUNCTIONS ---
 
 	// AParanormalCharacter::Die() sunucuda çağırır. Respawn zamanlayıcısını kurar ve
@@ -51,6 +70,9 @@ public:
 protected:
 	// RespawnDelay dolunca çağrılır; controller'ı PlayerStart'tan yeniden doğurur
 	virtual void RespawnPlayer(AController* Controller);
+
+	// Oyuncuyu ana menü haritasına gönderir (host/standalone: OpenLevel, client: ClientTravel)
+	virtual void ReturnPlayerToMenu(AController* Controller);
 
 	// Yaşayan (ölmemiş pawn'a sahip) en az bir oyuncu var mı?
 	bool IsAnyPlayerAlive() const;

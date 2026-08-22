@@ -8,6 +8,7 @@
 #include "DamageLedgerComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
+#include "Kismet/GameplayStatics.h"
 
 AParanormalGameMode::AParanormalGameMode()
 {
@@ -21,12 +22,35 @@ AParanormalGameMode::AParanormalGameMode()
 
 	RespawnDelay = 5.f;
 	bAllowRespawn = true;
+
+	// İstenen akış: öl -> ana menü (bkz. header'daki uyarı)
+	bReturnToMenuOnDeath = true;
+	MenuLevelName = TEXT("Lvl_MainMenu");
+	ReturnToMenuDelay = 3.f;
 }
 
 void AParanormalGameMode::HandlePlayerDeath(AController* DeadController)
 {
 	if (!DeadController)
 	{
+		return;
+	}
+
+	// Menüye dönüş respawn'dan ÖNCELİKLİ: ikisi birden açıksa oyuncu hem doğup hem
+	// menüye gitmeye çalışırdı
+	if (bReturnToMenuOnDeath)
+	{
+		FTimerHandle MenuTimerHandle;
+		TWeakObjectPtr<AController> WeakController(DeadController);
+
+		GetWorldTimerManager().SetTimer(MenuTimerHandle, [this, WeakController]()
+		{
+			if (WeakController.IsValid())
+			{
+				ReturnPlayerToMenu(WeakController.Get());
+			}
+		}, FMath::Max(ReturnToMenuDelay, 0.01f), false);
+
 		return;
 	}
 
@@ -65,6 +89,26 @@ void AParanormalGameMode::RespawnPlayer(AController* Controller)
 	// Ölen pawn Die() içinde controller'dan ayrıldı (DetachFromControllerPendingDestroy);
 	// RestartPlayer PlayerStart'tan yeni bir pawn spawn edip possess eder
 	RestartPlayer(Controller);
+}
+
+void AParanormalGameMode::ReturnPlayerToMenu(AController* Controller)
+{
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC || MenuLevelName.IsNone())
+	{
+		return;
+	}
+
+	// Host/standalone: haritayı doğrudan aç. Uzak client: ClientTravel ile kendi
+	// makinesinde menü haritasına geç (bu, oturumdan kopmak anlamına gelir).
+	if (PC->IsLocalController())
+	{
+		UGameplayStatics::OpenLevel(this, MenuLevelName);
+	}
+	else
+	{
+		PC->ClientTravel(MenuLevelName.ToString(), ETravelType::TRAVEL_Absolute);
+	}
 }
 
 bool AParanormalGameMode::IsAnyPlayerAlive() const

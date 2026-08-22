@@ -18,6 +18,11 @@
 #include "HealthComponent.h"
 #include "StaminaComponent.h"
 #include "PlayerHealthBarWidget.h"
+#include "HeadAnimationComponent.h"
+#include "CharacterAnimationComponent.h"
+#include "PlayerHeadTypes.h"
+#include "ParanormalGameInstance.h"
+#include "ParanormalPlayerState.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -75,6 +80,14 @@ AParanormalCharacter::AParanormalCharacter()
 	// Sunucu tarafı melee/aim hesaplarının kameramızla aynı yükseklikten yapılması için
 	BaseEyeHeight = 64.f;
 
+	// Değişebilir kafa (bkz. UHeadAnimationComponent): kafa modelleri gövde mesh'ine
+	// değil iskeletin kafa soketine takılır, seçim PlayerState üzerinden replike olur.
+	HeadAnimComp = CreateDefaultSubobject<UHeadAnimationComponent>(TEXT("HeadAnimComp"));
+	HeadAttachSocket = TEXT("KafaSoketi");
+
+	// Gövdenin prosedürel yürüyüşü; ayarları BP'de Components > BodyAnimComp altında
+	BodyAnimComp = CreateDefaultSubobject<UCharacterAnimationComponent>(TEXT("BodyAnimComp"));
+
 	// Can barı: varsayılan, koddan kurulan minimalist widget. WBP atamak ZORUNLU değil;
 	// görünümü özelleştirmek isteyen BP alt sınıfını buraya atar (bkz. PlayerHealthBarWidget.h)
 	HealthBarWidgetClass = UPlayerHealthBarWidget::StaticClass();
@@ -129,14 +142,151 @@ void AParanormalCharacter::BeginPlay()
 	// Can barı UI'ı — yalnızca yerel oyuncuda. Client'ta possession henüz gelmediyse
 	// burada kurulamaz; o durumda PawnClientRestart devralır (çift kurulum korumalı).
 	CreateHealthBarWidget();
+
+	// Kafa. SIRA ÖNEMLİ: önce kendi seçimimizi bildir, sonra PlayerState'tekini uygula.
+	// Ters sırada seçim daha PlayerState'e yazılmadan ApplySelectedHead(None) çağrılır;
+	// varsayılan kafa kurulup hemen sökülür ve doğrusu kurulur — host'ta boşuna iş,
+	// client'ta bir karelik YANLIŞ KAFA (onu ekipteki herkes görür).
+	// İkisi de tekrar çağrıya dayanıklıdır; PawnClientRestart / OnRep_PlayerState
+	// hangi sırada gelirse gelsin sonuç değişmez.
+	PushLocalHeadSelection();
+
+	if (const AParanormalPlayerState* PS = GetPlayerState<AParanormalPlayerState>())
+	{
+		ApplySelectedHead(PS->HeadId);
+	}
 }
 
 void AParanormalCharacter::PawnClientRestart()
 {
 	Super::PawnClientRestart();
 
+	// EMNİYET KEMERİ: ana menü UI moduna geçerken UGameViewportClient'ta
+	// SetIgnoreInput(true) bırakır ve o viewport client harita geçişinde YOK OLMAZ
+	// (yok olan PlayerController'dır). Menü kendi çıkışında bunu geri alıyor
+	// (UMainMenuWidget::RestoreGameInput) ama pawn'ı devraldığımız an garantiye almak
+	// bedava: nereden gelirsek gelelim oyun input'u bizde olsun.
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		PC->SetShowMouseCursor(false);
+		PC->SetInputMode(FInputModeGameOnly());
+	}
+
 	// Possession client'a ulaştığında (BeginPlay'den önce ya da sonra) bar garanti kurulur
 	CreateHealthBarWidget();
+
+	// Aynı garanti kafa için de geçerli
+	PushLocalHeadSelection();
+}
+
+void AParanormalCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+
+	// Sunucuda: PlayerState artık bu pawn'a bağlı, kayıtlı kafa seçimi uygulanabilir.
+	// (Client'ta karşılığı OnRep_PlayerState'tir.)
+	if (AParanormalPlayerState* PS = GetPlayerState<AParanormalPlayerState>())
+	{
+		PS->ApplyHeadToPawn();
+	}
+}
+
+void AParanormalCharacter::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+
+	// Client'ta kafa seçimi ANCAK PlayerState geldiğinde bilinebilir. Uzaktaki
+	// oyuncuların kafası pratikte hep buradan doğar.
+	if (const AParanormalPlayerState* PS = GetPlayerState<AParanormalPlayerState>())
+	{
+		ApplySelectedHead(PS->HeadId);
+	}
+
+	PushLocalHeadSelection();
+}
+
+void AParanormalCharacter::ApplySelectedHead(FName HeadId)
+{
+	if (!HeadAnimComp || !GetMesh())
+	{
+		return;
+	}
+
+	UParanormalGameInstance* GI = UParanormalGameInstance::Get(this);
+	UPlayerHeadDataAsset* Data = GI ? GI->GetHeadData() : nullptr;
+	if (!Data)
+	{
+		// Kafa listesi yok: oyun oynanabilir kalır ama karakter kafasız doğar.
+		// Sessizce geçmek yerine SEBEBİNİ söyle — bu iki kurulum hatasının en sık olanı.
+		UE_LOG(LogTemp, Warning, TEXT("[Kafa] Kafa listesi bulunamadi. %s"),
+			GI ? TEXT("GameInstance var ama HeadDataAsset atanmamis (DefaultGame.ini veya BP GameInstance).")
+			   : TEXT("GameInstance sinifi ParanormalGameInstance degil (Project Settings > Maps & Modes)."));
+		return;
+	}
+
+	// Seçim PlayerState'e henüz yazılmadıysa (client'ta replikasyon yolda) ama pawn
+	// BİZİMSE, seçimi zaten yerel olarak biliyoruz: varsayılana düşüp bir kare yanlış
+	// kafa göstermenin anlamı yok. Uzaktaki pawn'larda varsayılana düşmek DOĞRU
+	// davranıştır — kafasız oyuncu doğmasın.
+	if (HeadId.IsNone() && IsLocallyControlled())
+	{
+		HeadId = GI->GetSelectedHeadId();
+	}
+
+	const FHeadDefinition* HeadDef = Data->FindHead(HeadId);
+	if (!HeadDef)
+	{
+		HeadDef = Data->FindHead(Data->GetDefaultHeadId());
+	}
+
+	if (!HeadDef)
+	{
+		return;
+	}
+
+	// Aynı kafa yeniden gelirse mesh'leri boşuna söküp kurma (OnRep + BeginPlay +
+	// PossessedBy üçü de aynı kafayı isteyebilir)
+	if (HeadAnimComp->GetCurrentHeadId() == HeadDef->HeadId)
+	{
+		return;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[Kafa] '%s' kafasi '%s' soketine takiliyor."),
+		*HeadDef->HeadId.ToString(), *HeadAttachSocket.ToString());
+
+	HeadAnimComp->ApplyHead(*HeadDef, GetMesh(), HeadAttachSocket);
+}
+
+void AParanormalCharacter::PushLocalHeadSelection()
+{
+	// Yalnızca kendi pawn'ımız için ve yalnızca seçimi bilen makinede anlamlı
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	AParanormalPlayerState* PS = GetPlayerState<AParanormalPlayerState>();
+	UParanormalGameInstance* GI = UParanormalGameInstance::Get(this);
+	if (!PS || !GI)
+	{
+		return;
+	}
+
+	const FName Desired = GI->GetSelectedHeadId();
+	if (Desired.IsNone() || PS->HeadId == Desired)
+	{
+		return;
+	}
+
+	if (HasAuthority())
+	{
+		// Host/standalone: RPC'ye gerek yok, doğrudan otorite yolundan geç
+		PS->SetHeadId(Desired);
+	}
+	else
+	{
+		PS->ServerSetHeadId(Desired);
+	}
 }
 
 void AParanormalCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)

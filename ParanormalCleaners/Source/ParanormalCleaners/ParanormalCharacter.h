@@ -13,6 +13,8 @@ class UInputAction;
 class UAIPerceptionStimuliSourceComponent;
 class UPlayerHealthBarWidget;
 class UStaminaComponent;
+class UHeadAnimationComponent;
+class UCharacterAnimationComponent;
 struct FInputActionValue;
 
 UCLASS()
@@ -43,6 +45,13 @@ public:
 
 	// Pawn sahneden kalkarken (respawn'da eski ceset dahil) barı ekrandan söker
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	// Sunucuda possession tamamlanınca: PlayerState'teki kafa seçimini pawn'a uygular
+	virtual void PossessedBy(AController* NewController) override;
+
+	// Client'ta PlayerState replike olunca: kafa seçimi ancak burada bilinebilir.
+	// (Bu sınıfta zaten bilinen sıralama tuzağı — BeginPlay PlayerState'ten önce gelebilir.)
+	virtual void OnRep_PlayerState() override;
 
 	// Network Replication Setup
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -168,6 +177,35 @@ public:
 	// bIsDead sorgusunu component'e devreder (eski çağrı yerleri değişmeden çalışır)
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Health")
 	bool IsDead() const;
+
+	// --- KİŞİSELLEŞTİRME (değişebilir kafa) ---
+
+	// Gövde SABİT, kafa DEĞİŞKEN: kafa modelleri gövde mesh'ine değil, iskeletteki
+	// kafa soketi kemiğine takılan ayrı component'lerdir. Kurulum + prosedürel
+	// animasyon bu component'in işidir (bkz. UHeadAnimationComponent).
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cosmetics", meta = (AllowPrivateAccess = "true"))
+	UHeadAnimationComponent* HeadAnimComp;
+
+	// Gövdenin prosedürel yürüyüşü (bkz. UCharacterAnimationComponent). Karakter rig'i
+	// 8 kemik ve uzuvlar tek kemik olduğu için Mannequin animasyonu retarget edilmez,
+	// yürüyüş koddan üretilir. Mesh'e ABP atanmışsa component ona dokunmaz.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Cosmetics", meta = (AllowPrivateAccess = "true"))
+	UCharacterAnimationComponent* BodyAnimComp;
+
+	// Kafanın takılacağı kemik/soket adı. Blender rig'indeki kemik adı "KafaSoketi";
+	// UE kemik adlarını soket gibi kabul ettiği için editörde ayrıca soket oluşturmak
+	// ZORUNLU değildir (ince ayar isteyen iskelette soket açıp adını buraya yazar).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cosmetics")
+	FName HeadAttachSocket;
+
+	// Verilen id'nin kafasını kurar. PlayerState'ten (replikasyon) veya doğrudan
+	// çağrılabilir; aynı kafa tekrar gelirse boşuna yeniden kurulmaz.
+	UFUNCTION(BlueprintCallable, Category = "Cosmetics")
+	void ApplySelectedHead(FName HeadId);
+
+	// YEREL oyuncunun kayıtlı seçimini sunucuya bildirir (GameInstance -> PlayerState).
+	// Possession/replikasyon sırası ne olursa olsun güvenle birden çok kez çağrılabilir.
+	void PushLocalHeadSelection();
 
 	// --- STAMINA ---
 
