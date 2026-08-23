@@ -14,6 +14,7 @@ class UHorizontalBox;
 class USizeBox;
 class UProgressBar;
 class UTextBlock;
+class UImage;
 
 // Oyuncunun SAĞ ÜST köşedeki minimalist durum şeritleri: can (sayı + şerit) ve
 // hemen altında sprint enerjisi (açık mavi, daha ince şerit).
@@ -120,6 +121,32 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Health Bar|Colors", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float CriticalThreshold = 0.3f;
 
+	// --- NİŞANGÂH (v5) ---
+	// Ekranın TAM ortasındaki beyaz nokta. Şeritlerden bağımsızdır: hiçbir kaynağa
+	// bağlı değil, event almaz, sadece kurulur ve durur.
+
+	// Nişangâhı göster (kapatılırsa hiç kurulmaz, ekrana bir şey eklenmez)
+	UPROPERTY(EditDefaultsOnly, Category = "Health Bar|Crosshair")
+	bool bShowCrosshair = true;
+
+	// Noktanın çapı (px). Sabit piksel: çözünürlük değişince nokta büyüyüp
+	// görüşü kapatmasın, HUD şeritleriyle aynı mantık
+	UPROPERTY(EditDefaultsOnly, Category = "Health Bar|Crosshair", meta = (ClampMin = "1.0"))
+	float CrosshairSize = 10.f;
+
+	// Nokta rengi
+	UPROPERTY(EditDefaultsOnly, Category = "Health Bar|Crosshair")
+	FLinearColor CrosshairColor = FLinearColor(1.f, 1.f, 1.f, 0.95f);
+
+	// Noktanın konturu: beyaz nokta AÇIK zeminde (gökyüzü, açık renk duvar)
+	// kaybolur — ince koyu halka her zeminde okunur kılar
+	UPROPERTY(EditDefaultsOnly, Category = "Health Bar|Crosshair")
+	FLinearColor CrosshairOutlineColor = FLinearColor(0.f, 0.f, 0.f, 0.55f);
+
+	// Kontur kalınlığı (px); 0 = konturu kapat
+	UPROPERTY(EditDefaultsOnly, Category = "Health Bar|Crosshair", meta = (ClampMin = "0.0"))
+	float CrosshairOutlineThickness = 1.5f;
+
 protected:
 	// Görsel ağacı koddan kurar (Canvas > SizeBox > ProgressBar) ve Slate'e teslim eder
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -163,6 +190,10 @@ protected:
 	// Güncel can değerini gösteren sayı (bShowHealthNumber kapalıysa hiç kurulmaz)
 	UPROPERTY(Transient)
 	UTextBlock* HealthText = nullptr;
+
+	// Ekranın ortasındaki nişangâh noktası (bShowCrosshair kapalıysa hiç kurulmaz)
+	UPROPERTY(Transient)
+	UImage* Crosshair = nullptr;
 
 	UPROPERTY(Transient)
 	USizeBox* StaminaSizeBox = nullptr;

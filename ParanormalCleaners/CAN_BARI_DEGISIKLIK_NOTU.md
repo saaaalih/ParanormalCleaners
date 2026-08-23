@@ -5,6 +5,7 @@
 > **v2 (aynı gün): bar sağ üst köşeye taşındı + görsel rötuş — bkz. §7**
 > **v3 (aynı gün): boyut büyütme (okunurluk) — bkz. §8**
 > **v4 (aynı gün): enerji (stamina) şeridi eklendi — detay AYRI notta: ENERJI_SISTEMI_DEGISIKLIK_NOTU.md**
+> **v5 (2026-08-22): ekran ortasına nişangâh (beyaz nokta) — bkz. §9**
 
 ---
 
@@ -154,3 +155,49 @@ kontur 1px kaldı. Konum (sağ üst, 28/26 px marj) değişmedi.
 > Not: Bu değerler `EditDefaultsOnly` — ileride BP alt sınıfı yapılırsa oradan ince ayar
 > C++'sız yapılabilir. Ders: HUD boyutları ilk turda gerçek oyun mesafesinde (PIE tam ekran)
 > test edilmeli; 1080p+ ekranda 6px şerit fazla iddialı bir minimalizmmiş.
+
+---
+
+## 9. v5 — Nişangâh: ekranın ortasında beyaz nokta (2026-08-22)
+
+**İstek:** "ekranın tam ortasına bir crosshair, beyaz bir nokta, görünecek şekilde".
+
+**Nerede durur:** Yeni bir widget sınıfı AÇILMADI. Nişangâh, HUD'un zaten var olan
+kök Canvas'ına ikinci bir çocuk olarak eklendi (`UPlayerHealthBarWidget::RebuildWidget`).
+Sebep: bu widget pratikte "oyuncu HUD'u" ve yalnızca yerel kontrolcüde yaratılıyor —
+nişangâhın yaşam döngüsü (doğ/öl/menüye dön) can barıyla birebir aynı olmalı.
+İkinci bir widget + ikinci bir CreateWidget kancası bedava karmaşıklık olurdu.
+
+> Not: sınıfın adı artık içeriğinden dar kalıyor (`PlayerHealthBarWidget` ama içinde
+> can + enerji + nişangâh var). Yeniden adlandırma ayrı bir iş; BP alt sınıfı varsa
+> onu da etkiler.
+
+**Nasıl ortalanıyor:** `UCanvasPanelSlot` üzerinde anchor `(0.5, 0.5)` + alignment
+`(0.5, 0.5)` + konum `(0, 0)`. Yani noktanın KENDİ merkezi viewport'un merkezine
+oturur — her çözünürlükte, kenar boşluğu hesabı olmadan.
+
+**Neden daire:** Ayrı doku (texture) eklemeden yuvarlak nokta için şeritlerdeki
+`FSlateRoundedBoxBrush` deseni kullanıldı; köşe yarıçapı = çapın yarısı verilince
+yuvarlatılmış kutu tam daireye dönüşür.
+
+**Neden konturlu:** Saf beyaz nokta AÇIK zeminde (gökyüzü, açık duvar, sarı zemin)
+kaybolur. `CrosshairOutlineColor` (%55 opak siyah, 1.5 px) her zeminde okunur kılıyor —
+kullanıcının "görünecek şekilde" isteği asıl bununla karşılanıyor.
+
+**Ayar düğmeleri** (`MyParanormalCharacter > HealthBarWidgetClass`'tan BP türetip
+Details > Health Bar|Crosshair):
+
+| Alan | Varsayılan | Ne yapar |
+|---|---|---|
+| `bShowCrosshair` | true | kapatılırsa nokta hiç kurulmaz |
+| `CrosshairSize` | 10 px | noktanın çapı (sabit piksel, çözünürlükle büyümez) |
+| `CrosshairColor` | beyaz (%95) | nokta rengi |
+| `CrosshairOutlineColor` | siyah (%55) | kontur — açık zeminde okunurluk |
+| `CrosshairOutlineThickness` | 1.5 px | 0 = konturu kapat |
+
+**Maliyet:** Tick yok, delegate yok, event yok. Bir kez kurulur ve durur.
+`HitTestInvisible` olduğu için fare/odak asla ona takılmaz.
+
+**Derleme:** ✅ ParanormalCleanersEditor Win64 Development, 0 hata.
+Yeni UPROPERTY eklendiği için Live Coding YETMEZ — editör kapatılıp tam derleme yapıldı
+(bkz. bu tuzağın hikâyesi: 2026-08-22 oturumu).

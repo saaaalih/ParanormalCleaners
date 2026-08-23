@@ -13,6 +13,7 @@
 #include "Components/SizeBox.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
+#include "Components/Image.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Styling/SlateTypes.h"
 #include "Styling/CoreStyle.h"
@@ -119,6 +120,32 @@ TSharedRef<SWidget> UPlayerHealthBarWidget::RebuildWidget()
 			CanvasSlot->SetAlignment(FVector2D(1.f, 0.f));
 			CanvasSlot->SetPosition(FVector2D(-RightMargin, TopMargin));
 			CanvasSlot->SetAutoSize(true);
+		}
+
+		// --- Nişangâh (v5): ekranın TAM ortasında beyaz nokta ---
+		if (bShowCrosshair)
+		{
+			Crosshair = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Crosshair"));
+
+			// Yarıçap = çapın yarısı → yuvarlatılmış kutu tam DAİREYE dönüşür.
+			// Şeritlerdeki FSlateRoundedBoxBrush deseninin aynısı, ek doku gerekmez.
+			FSlateBrush DotBrush = FSlateRoundedBoxBrush(
+				CrosshairColor, CrosshairSize * 0.5f,
+				CrosshairOutlineColor, CrosshairOutlineThickness);
+			DotBrush.ImageSize = FVector2D(CrosshairSize, CrosshairSize);
+			Crosshair->SetBrush(DotBrush);
+			// Nişangâh input'a görünmez: fare/odak asla ona takılmaz
+			Crosshair->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+			// anchor (0.5, 0.5) + alignment (0.5, 0.5) + konum (0, 0) →
+			// noktanın MERKEZİ viewport'un merkezine oturur, her çözünürlükte
+			if (UCanvasPanelSlot* DotSlot = RootCanvas->AddChildToCanvas(Crosshair))
+			{
+				DotSlot->SetAnchors(FAnchors(0.5f, 0.5f, 0.5f, 0.5f));
+				DotSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+				DotSlot->SetPosition(FVector2D::ZeroVector);
+				DotSlot->SetSize(FVector2D(CrosshairSize, CrosshairSize));
+			}
 		}
 	}
 
