@@ -3,6 +3,9 @@
 
 #include "ParanormalCharacter.h"
 #include "Camera/CameraComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshLODRenderData.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "EnhancedInputComponent.h"
@@ -39,11 +42,73 @@ AParanormalCharacter::AParanormalCharacter()
 	bReplicates = true;
 
 	// Create CameraComponent — gerçek FPS: kapsüle göz hizasında bağlı, pitch/yaw'ı controller'dan alır.
-	// BaseEyeHeight yerine sabit offset kullanıyoruz; mesh/iskelet kesinleşince kafa socket'ine taşınabilir.
+	//
+	// YÜKSEKLİK NEDEN 52? (2026-08-23: 64 -> 82 -> 76 -> 82 · 2026-08-26: 82 -> 58 -> 52)
+	// Kapsül yarı-yüksekliği 88, yani +52 => ayaktan 140 cm göz hizası.
+	// (58 = Fanus'un tam göz hizası idi; kullanıcı biraz daha alçak istedi.)
+	//
+	// ⚠ AŞAĞIDAKİ GEREKÇELERİN TAMAMI ESKİ (v1) GÖVDEYE AİTTİR — ölçüler 82'yi
+	// savunur. Karakter v2 ile gövde %75'e indi ve 82 kamerayı kafanın ÜSTÜNE
+	// çıkardı; yeni sayı en altta. Eski metin tarihçe olarak duruyor, çünkü
+	// ANLATTIĞI BAĞIMLILIKLAR (kamera <-> taşıma pozu <-> HoldSocket) hâlâ geçerli.
+	//
+	// 76 (göz 164) DENENDİ VE GERİ ALINDI: karakterin tepesindeki soket diski
+	// (`M_SoketMetal`, üst yüzey 156.5 cm, yarıçap ~22 cm) görüş konisinin alt
+	// kenarına yalnızca 1.8 derece kalıyordu — her aşağı bakışta yeri ve önü kapatıyordu.
+	// ÖLÇÜLEN diskin ön kenar açısı (FOV 100, koni alt kenarı -33.8 derece):
+	//     göz 164 -> -32.0 derece  KAPATIYOR
+	//     göz 170 -> -48.4 derece  temiz  (14.6 derece pay)
+	//     göz 176 -> -58.4 derece  temiz  ama eşya kadrajı %97'ye çıkıyor (kenar)
+	// 170 hem diski kadrajdan çıkarır hem eşyayı %93'te tutar.
+	//
+	// İlk 64 değeri gözü 152 cm'e, yani gövdenin İÇİNE koyuyordu: gövde mesh'inin ÖLÇÜLEN
+	// tepe noktası 156.5 cm (bounds: origin Z 77.75 + extent 78.75) ve karakter balon
+	// gövdeli, çok geniş (209×129 cm) — oyuncu kendi göbeğinin içinde kalıyor, etrafını
+	// göremiyordu.
+	//
+	// Mesh'e DEĞİL kapsüle bağlı kalması bilinçli: kafa kemiğine bağlansaydı prosedürel
+	// bob/lean'i miras alır, kamera her adımda sallanırdı.
+	//
+	// X NEDEN 10? (2026-08-23: 0 -> 25 -> 10) Gözler yüzün ÖNÜNDEDİR, ama bu karakterde
+	// kamerayı öne almanın bir bedeli var: omuz gövdenin 55 cm yanında, kol ise yalnızca
+	// 46 cm. El merkez hattına ASLA ulaşamaz (en yakın 9 cm kalır). Kamera öne gittikçe
+	// omuz arkada kalır ve elde tutulan eşya kadrajdan çıkar.
+	//
+	// ÖLÇÜLEN tablo — eşyanın (en iyi taşıma poz.) koni kenarına oranı, %100 = tam kenar:
+	//
+	//     kamera        FOV 90   FOV 100
+	//     X=25           134%     120%     <- hiçbir pozla görünmüyor
+	//     X=15           113%     101%
+	//     X=10 Z=82       --       93%     <- eski karakterde SEÇİLEN (göz 170)
+	//     X=0  Z=76       82%      73%     <- en rahat, ama "gözler önde" hissi yok
+	//
+	// ⚠ 2026-08-26 — KARAKTER v2 ile Z 82 -> 58: yukarıdaki tablo ESKİ gövdeye aitti.
+	// Yeni karakter %75 ölçekte (bkz. KARAKTER_V2_IMPORT_NOTU.md): gövde 117.5 cm,
+	// KafaSoketi 114 cm, Fanus'la toplam boy 165 cm. Z=82 kamerayı ayaktan 170 cm'ye
+	// koyuyordu — yani KAFANIN ÜSTÜNE. Fanus'un göz hizası ayaktan 146 cm ölçüldü,
+	// kapsül yarı yüksekliği 88 olduğu için Z = 146 - 88 = 58; sonra 52'ye indirildi.
+	//
+	// X=10 bilerek DEĞİŞMEDİ: taşıma pozuyla olan bağı (aşağıdaki uyarı) kırılmasın.
+	// Yan etki: el kamerdan 86 cm aşağıda kaldı (eskiden 72.5 cm), yani taşınan eşya
+	// kadrajın altına kaçabilir. Olursa CarrySwingAngle'dan yukarı alınır — omuz artık
+	// 55 değil 30 cm'de ve kol 46 değil 52 cm, yani el ARTIK merkez hattını geçebiliyor
+	// (eski rig'de 9 cm kala duruyordu), bu yüzden hareket alanı eskisinden GENİŞ.
+	//
+	// ⚠ ÜST SINIR = KAPSÜL YARIÇAPI (34 cm). Kamera kapsülün dışına taşarsa duvara
+	// yaslanınca duvarın İÇİNİ görürsün (collision kapsülle, görüş kamerayla olur).
+	//
+	// İnce ayar BP > CameraComp > Location'dan yapılabilir (kod derlemesi gerekmez) —
+	// ama X'i BÜYÜTÜRSEN UCharacterAnimationComponent'teki taşıma pozu (CarrySwingAxis/
+	// Angle) ve HoldSocket'in dönüşü yeniden hesaplanmalı, yoksa eşya kadrajdan çıkar.
 	CameraComp = CreateDefaultSubobject<UCameraComponent>(TEXT("CameraComp"));
 	CameraComp->SetupAttachment(RootComponent);
-	CameraComp->SetRelativeLocation(FVector(0.f, 0.f, 64.f));
+	CameraComp->SetRelativeLocation(FVector(10.f, 0.f, 52.f));
 	CameraComp->bUsePawnControlRotation = true;
+
+	// FOV 90 -> 100: koni yarım açısı yatay 45->50, dikey 29.4->33.8 derece. Elde tutulan
+	// eşyanın kadraja girmesi bununla mümkün oluyor (yukarıdaki tablo). Ko-op FPS'lerde
+	// 90-100 normal aralıktır; yan fayda olarak çevreyi de daha geniş görürsün.
+	CameraComp->SetFieldOfView(100.f);
 
 	// Can/hasar/ölüm bu component'te toplandı (bkz. UHealthComponent). MaxHealth'i ayarlamak
 	// için BP'de Components > HealthComp > Details.
@@ -78,12 +143,40 @@ AParanormalCharacter::AParanormalCharacter()
 	GetCharacterMovement()->NavAgentProps.bCanCrouch = true;
 
 	// Sunucu tarafı melee/aim hesaplarının kameramızla aynı yükseklikten yapılması için
-	BaseEyeHeight = 64.f;
+	// CameraComp'un Z'siyle AYNI kalmalı (bkz. yukarıdaki 52 açıklaması)
+	BaseEyeHeight = 52.f;
 
 	// Değişebilir kafa (bkz. UHeadAnimationComponent): kafa modelleri gövde mesh'ine
 	// değil iskeletin kafa soketine takılır, seçim PlayerState üzerinden replike olur.
 	HeadAnimComp = CreateDefaultSubobject<UHeadAnimationComponent>(TEXT("HeadAnimComp"));
 	HeadAttachSocket = TEXT("KafaSoketi");
+
+	// Birinci şahısta sahibinden gizlenecek materyal slotları.
+	//
+	// `M_SoketDelik` — kafanın oturduğu deliğin içi: kameranın tam altında iç içe geçmiş
+	// bir görüntü karmaşası üretiyor, zaten hiçbir bakış açısından görülmesi gerekmiyor.
+	//
+	// `M_SoketMetal` — kafanın oturduğu DIŞ gri metal halka. 2026-08-24'te listeye
+	// EKLENDİ; gerekçe (ölçüldü):
+	//
+	//   Halka karakterin TAM EKSENİNDE, ~22 cm yarıçapında, üst yüzeyi 156.5 cm'de.
+	//   Kameraya (10, 0, 170) göre ön kenarının dikey açısı −48.4°. FOV 100'ün koni alt
+	//   kenarı düz bakışta −33.8° → aradaki 14.6° bir "pay" DEĞİL, PITCH BÜTÇESİDİR:
+	//   oyuncu 14.6°'den fazla aşağı bakar bakmaz halka kadraja girer ve ekranın altını
+	//   kaplar. Oysa yeri görmek için gereken pitch:
+	//
+	//       1.0 m ileri → 25.7°   ✗ halka kapatır
+	//       1.5 m ileri → 14.8°   ✗ halka kapatır
+	//       2.0 m ileri →  6.6°   ✓
+	//
+	//   §12.6'daki "temiz" değerlendirmesi yalnızca DÜZ BAKIŞ için yapılmıştı; aşağı
+	//   bakma durumu hiç hesaplanmamıştı. Şikâyet ("yeri iyi göremiyorum") tam bu.
+	//
+	// ⚠ Bu gizleme YERELDİR (aşağıdaki ApplyFirstPersonBodyVisibility `IsLocallyControlled`
+	// ile kapılı): diğer oyuncular, gölgeler ve üçüncü şahıs görüntüsü halkayı görmeye
+	// DEVAM EDER. Yani halkayı kendine göstermenin görsel bir kazancı yok, karşılığında
+	// yer görüşünü ödüyorsun. 2026-08-23'teki "görünsün" kararı bu yüzden geri alındı.
+	OwnerHiddenMaterialSlots = { TEXT("M_SoketDelik"), TEXT("M_SoketMetal") };
 
 	// Gövdenin prosedürel yürüyüşü; ayarları BP'de Components > BodyAnimComp altında
 	BodyAnimComp = CreateDefaultSubobject<UCharacterAnimationComponent>(TEXT("BodyAnimComp"));
@@ -143,6 +236,10 @@ void AParanormalCharacter::BeginPlay()
 	// burada kurulamaz; o durumda PawnClientRestart devralır (çift kurulum korumalı).
 	CreateHealthBarWidget();
 
+	// Boyun soketini kendi bakışımızdan gizle (aynı gerekçe/aynı kancalar: yerel-only,
+	// possession geç gelirse PawnClientRestart devralır)
+	ApplyFirstPersonBodyVisibility();
+
 	// Kafa. SIRA ÖNEMLİ: önce kendi seçimimizi bildir, sonra PlayerState'tekini uygula.
 	// Ters sırada seçim daha PlayerState'e yazılmadan ApplySelectedHead(None) çağrılır;
 	// varsayılan kafa kurulup hemen sökülür ve doğrusu kurulur — host'ta boşuna iş,
@@ -174,6 +271,9 @@ void AParanormalCharacter::PawnClientRestart()
 
 	// Possession client'a ulaştığında (BeginPlay'den önce ya da sonra) bar garanti kurulur
 	CreateHealthBarWidget();
+
+	// IsLocallyControlled artık kesin true — boyun soketi gizlemesi burada garantilenir
+	ApplyFirstPersonBodyVisibility();
 
 	// Aynı garanti kafa için de geçerli
 	PushLocalHeadSelection();
@@ -331,6 +431,61 @@ void AParanormalCharacter::RemoveHealthBarWidget()
 		// RemoveFromParent -> NativeDestruct -> delegate bağı widget tarafında çözülür
 		HealthBarWidget->RemoveFromParent();
 		HealthBarWidget = nullptr;
+	}
+}
+
+void AParanormalCharacter::ApplyFirstPersonBodyVisibility()
+{
+	// UI gibi KİŞİSELDİR: yalnızca pawn'ı bu makinede kontrol eden oyuncunun
+	// bakışını değiştirir. Diğer oyuncular gövdeyi eksiksiz görmeye devam eder.
+	if (!IsLocallyControlled() || OwnerHiddenMaterialSlots.Num() == 0)
+	{
+		return;
+	}
+
+	USkeletalMeshComponent* BodyMesh = GetMesh();
+	if (!BodyMesh)
+	{
+		return;
+	}
+
+	const USkeletalMesh* SkelMesh = BodyMesh->GetSkeletalMeshAsset();
+	const FSkeletalMeshRenderData* RenderData = SkelMesh ? SkelMesh->GetResourceForRendering() : nullptr;
+	if (!RenderData || RenderData->LODRenderData.Num() == 0)
+	{
+		return;
+	}
+
+	// Slot ADINDAN materyal indeksine: slot sırası değişse de doğru parça gizlenir
+	TSet<int32> HiddenMaterialIndices;
+	for (const FName& SlotName : OwnerHiddenMaterialSlots)
+	{
+		const int32 MaterialIndex = BodyMesh->GetMaterialIndex(SlotName);
+		if (MaterialIndex != INDEX_NONE)
+		{
+			HiddenMaterialIndices.Add(MaterialIndex);
+		}
+		// Bulunamayan slot sessizce atlanır — rig/materyal değişiminde görüntü kırılmasın
+	}
+
+	if (HiddenMaterialIndices.Num() == 0)
+	{
+		return;
+	}
+
+	// Section indeksi materyal indeksiyle AYNI OLMAK ZORUNDA DEĞİL; eşleşmeyi
+	// render verisinden okuyoruz. Tüm LOD'lar için tekrarlanır.
+	for (int32 LODIndex = 0; LODIndex < RenderData->LODRenderData.Num(); ++LODIndex)
+	{
+		const FSkeletalMeshLODRenderData& LOD = RenderData->LODRenderData[LODIndex];
+		for (int32 SectionIndex = 0; SectionIndex < LOD.RenderSections.Num(); ++SectionIndex)
+		{
+			const int32 MaterialIndex = LOD.RenderSections[SectionIndex].MaterialIndex;
+			if (HiddenMaterialIndices.Contains(MaterialIndex))
+			{
+				BodyMesh->ShowMaterialSection(MaterialIndex, SectionIndex, false, LODIndex);
+			}
+		}
 	}
 }
 

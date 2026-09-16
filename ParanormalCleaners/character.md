@@ -38,16 +38,21 @@ Referans poz kullanılmasının sebebi: kafa kemiği ileride animasyonla döners
 o dönüşü **normal şekilde takip etsin**; sadece rig'in sabit eğriliği silinsin.
 Rig'den bağımsızdır — düzgün hizalanmış bir iskelette düzeltme kimlik çıkar.
 
-### ⚠ Aynı tuzağın ikinci kurbanı: `HoldSocket`
+### ~~⚠ Aynı tuzağın ikinci kurbanı: `HoldSocket`~~ ✔ ÇÖZÜLDÜ (2026-08-23)
 
 `AInteractableItem::Interact` eşyayı `Interactor->GetMesh()` üzerindeki
-**`HoldSocket`**'e takıyor. O soket eski `SK_Mannequin`'de vardı, **`karakter_UE5`'te
-YOK** (`GetSocketNames` boş döndü). Şu an eşyalar sokete değil mesh'in köküne
-takılıyor → karakterin **ayaklarının dibinde** duruyorlar.
+**`HoldSocket`**'e takıyor. O soket eski `SK_Mannequin`'de vardı, `karakter_UE5`'te
+YOKTU (`GetSocketNames` boş döndü) → eşyalar mesh'in köküne, yani karakterin
+**ayaklarının dibine** takılıyordu.
 
-Soketi eklerken dikkat: `Karakter_El_Sag/Sol` kemikleri de o 100 ölçeği taşıyor,
-yani sokete takılan eşya da 100 kat büyür. Ya soketin kendi ölçeği `0.01` yapılmalı,
-ya da `InteractableItem` aynı `ComputeSocketCorrection` mantığını kullanmalı.
+**2026-08-23'te çözüldü:** soket `Kol_R` kemiğine eklendi (ölçek 0.01 ile ×100
+götürülüyor). Detay + tüm ölçümler: **`FPS_GOVDE_DEGISIKLIK_NOTU.md`**.
+
+> ⚠ **Yukarıdaki paragrafın eski hâlinde YANLIŞ bir bilgi vardı:** "`Karakter_El_Sag/Sol`
+> kemikleri de o 100 ölçeği taşıyor" deniyordu. Ölçüldü — el kemikleri **(13, 12, 15)**
+> taşıyor ve bu **non-uniform**, yani shear riski var. Bu yüzden soket ELE değil bir üst
+> kemiğe (`Kol_R`, uniform 100) takıldı. Aynı sorun ayak kemiklerinde de var (17, 27, 10).
+> **Kural: uç kemiklere (`Karakter_El_*`, `Karakter_Ayak_*`) hiçbir şey takma.**
 
 ### Biten ✔
 
@@ -137,11 +142,14 @@ Yani `bReturnToMenuOnDeath` akışı uçtan uca çalışıyor.
 
 ### Kalan ✖
 
-1. **`bOwnerNoSee` kontrolü** — oyuncu kendi kafasını görüyor mu, ekranı kapatıyor mu?
-   Menüdeki mankende kafa görünüyor (orada kısıt kapalı), oyunda birinci şahısta
-   görünmemeli.
-2. **Prosedürel yürüyüşü gözle doğrula** — birinci şahısta görünmüyor; mankende bakılacak.
-   Bacaklar ters yöne sallanırsa `BodyAnimComp > LimbSwingAxis` çevrilir.
+1. ~~**`bOwnerNoSee` kontrolü**~~ ✔ ÇÖZÜLDÜ (2026-08-23): sorun kafada değil GÖVDEDEYDİ —
+   `MyParanormalCharacter > CharacterMesh0 > bOwnerNoSee` **true** olduğu için oyuncu
+   kendi bedeninin hiçbir yerini göremiyordu. Kapatıldı; kafa parçalarının kendi
+   `bOwnerNoSee`'si (doğru şekilde) açık kaldı. Bkz. `FPS_GOVDE_DEGISIKLIK_NOTU.md` §1.
+2. ~~**Prosedürel yürüyüşü gözle doğrula**~~ ✔ ÇÖZÜLDÜ (2026-08-23): doğrulandı ve
+   **bug çıktı** — `LimbSwingAxis = (0,1,0)` kemiğin KENDİ BOY EKSENİ olduğu için uzuvlar
+   sallanmıyor, buruluyordu (ölçülen uç hareketi: 0.000 cm). Dört uzvun ekseni ayrı ayrı
+   ölçülüp ayrı property yapıldı. Bkz. `FPS_GOVDE_DEGISIKLIK_NOTU.md` §5.
 3. **Boy/kapsül kararı** — ölçüldü: gövde mesh'i **157.5 cm** (bounds Z), `KafaSoketi`
    kemiği **152 cm**'de. Kafa oradan başlıyor: Fanus +82 cm (toplam ~234 cm),
    TV +55 cm (antenlerle +100 cm → ~252 cm). Kapsül 176 cm. Yani karakter kapsülden

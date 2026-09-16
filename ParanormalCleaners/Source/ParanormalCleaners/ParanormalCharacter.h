@@ -203,6 +203,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Cosmetics")
 	void ApplySelectedHead(FName HeadId);
 
+	// --- BİRİNCİ ŞAHIS GÖRÜNÜM ---
+
+	// YALNIZCA SAHİBİNDE gizlenecek materyal slotları (ad ile — slot sırası değişirse
+	// bozulmasın). Varsayılan: `M_SoketDelik`, yani boyun soketinin İÇ yüzeyi. Kameranın
+	// tam altında kaldığı için birinci şahısta iç içe geçmiş bir karmaşa üretiyor;
+	// zaten hiçbir bakış açısından görülmesi gereken bir yüzey değil.
+	//
+	// DIŞ gri metal halka (`M_SoketMetal`) BİLEREK dışarıda: o parçanın oyunda görünmesi
+	// isteniyor. Listeye eklenirse boyunda gözle görülür bir boşluk kalır.
+	//
+	// Diğer oyuncularda ve gölgede GÖRÜNMEYE DEVAM EDER — onların bakışında zaten
+	// kafa modeli soketin üstünü kapatır. Gizleme yerel bir görsel durumdur
+	// (ShowMaterialSection replike edilmez), her makine kendi kararını verir.
+	UPROPERTY(EditDefaultsOnly, Category = "First Person")
+	TArray<FName> OwnerHiddenMaterialSlots;
+
 	// YEREL oyuncunun kayıtlı seçimini sunucuya bildirir (GameInstance -> PlayerState).
 	// Possession/replikasyon sırası ne olursa olsun güvenle birden çok kez çağrılabilir.
 	void PushLocalHeadSelection();
@@ -350,4 +366,12 @@ protected:
 
 	// Barı viewport'tan söker (ölüm ve EndPlay'den çağrılır; yoksa sessizce geçer)
 	void RemoveHealthBarWidget();
+
+	// --- BİRİNCİ ŞAHIS GÖRÜNÜM ---
+
+	// OwnerHiddenMaterialSlots'taki slotları kullanan mesh section'larını gizler.
+	// Yalnızca pawn'ı YEREL olarak kontrol eden makinede iş yapar; bar üretimiyle
+	// aynı yaşam döngüsü kancalarından çağrılır (BeginPlay + PawnClientRestart),
+	// çünkü client'ta possession BeginPlay'den SONRA gelebilir.
+	void ApplyFirstPersonBodyVisibility();
 };

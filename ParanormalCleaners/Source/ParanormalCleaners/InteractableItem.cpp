@@ -81,6 +81,15 @@ void AInteractableItem::Interact(AParanormalCharacter* Interactor)
 
 	AttachToComponent(AttachTarget, FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
 
+	// Soket tek, ama her mesh'in pivotu başka yerde (bkz. HoldOffset'in tanımı).
+	// Snap eşyayı pivotundan sokete oturtur; bu satır onu kabzasından tutulacak
+	// hâle getirir. Ölçek DEĞİŞTİRİLMEZ — eşya kendi boyutunu korur.
+	if (SocketName != NAME_None)
+	{
+		SetActorRelativeLocation(HoldOffset.GetLocation());
+		SetActorRelativeRotation(HoldOffset.GetRotation());
+	}
+
 	// Generic, davranış-tipine-özel-olmayan hook: eşyada bir ThrowableComponent varsa (yoksa hiçbir
 	// şey olmaz), önceki fırlatmadan kalmış olabilecek trail'i anında temizler. AInteractableItem
 	// throwable mantığını BİLMİYOR, sadece "böyle bir component varsa uyar" diyor — FindComponentByClass

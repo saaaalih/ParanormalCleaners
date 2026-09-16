@@ -49,6 +49,45 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_IsPickedUp, EditAnywhere, BlueprintReadWrite, Category = "Item Properties")
 	bool bIsPickedUp;
 
+	// Eşyanın ELDE nasıl duracağı — soketin üstüne binen düzeltme (konum + dönüş).
+	//
+	// NEDEN GEREKLİ: `HoldSocket` tektir ama her mesh'in pivotu ve doğal ekseni başkadır.
+	// Ofset olmadan her eşya PİVOTUNDAN ve soketin ham dönüşüyle tutulur: tava kepçesinden,
+	// hançer bıçağının ortasından, hepsi de yamuk açılarda.
+	//
+	// Konum SOKET UZAYINDA ve cm'dir. Soketin dünya ölçeği 1.0'dır (kemik ×100, soket 0.01
+	// — 2026-08-31'de get_socket_transform ile doğrulandı), o yüzden burada ×100 hesabı
+	// YOKTUR — kemiğe takılan diğer şeylerin aksine.
+	//
+	// --- DEĞERLER NASIL TÜRETİLDİ (tahmin değil, ölçüm + çözüm) ---
+	//
+	// 1. Mesh sınırları `StaticMeshTools.get_bounds` ile ölçülüp her eşyanın KAVRAMA
+	//    NOKTASI (elin tutacağı yer, mesh-yerel cm) belirlendi.
+	// 2. Bir eşya elde tutulurken PIE'de dünya dönüşü okundu → soketin dünya dönüşü S.
+	//    S karaktere göre RİJİT: iki ayrı ölçümde de aradaki yaw farkı 19.924° çıktı.
+	// 3. Her eşya için hedef duruş D kuruldu (hangi yerel eksen hangi dünya yönüne baksın),
+	//    sonra çözüldü:   R = S⁻¹·D        (dönüş)
+	//                     T = −R·kavrama   (konum — dönüşe BAĞLI, ayrı ayarlanamaz)
+	//
+	// ⚠ T ile R BİRLİKTE değişir. Dönüşü elle oynatırsan konumu da yeniden hesaplaman
+	//   gerekir, yoksa kavrama noktası soketten kayar.
+	//
+	// eşya    | BP              | kavrama       | hedef duruş
+	// --------|-----------------|---------------|------------------------------------
+	// tava    | BP_Pan          | (38, 0, 4)    | sapın ucu elde, kepçe YUKARI (balta gibi)
+	// hançer  | MyThrowableItem | (0, 0, −5)    | kabza elde, bıçak YUKARI, yassı yüzü öne
+	// kepçe   | BP_Scoop        | (19, 0, 34.5) | sap elde, kâse YUKARIDA
+	// şişe    | BP_Bottle       | (0, 0, −9)    | EN DİPTEN kavrar, dik durur
+	// şırınga | (BP yok)        | (0, 0, 10)    | —
+	//
+	// ⚠ BU DEĞERLER KOLUN DİNLENME POZUNA GÖRE. Karakterin `AnimClass`'ı şu an `None`,
+	//   yani kol sabit. ABP bağlanıp taşıma pozu (`CarrySwingAngle`) devreye girdiğinde
+	//   `Kol_L` dönecek, S değişecek ve dört dönüşün de yeniden ölçülmesi gerekecek.
+	//
+	// Tam anlatım + son sayılar: KARAKTER_V2_IMPORT_NOTU.md §4.8
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Item Properties|Hold")
+	FTransform HoldOffset;
+
 	// --- FUNCTIONS ---
 
 	// Alt sınıflar (el feneri, süpürge, dedektör vb.) davranışı ezebilsin diye virtual
